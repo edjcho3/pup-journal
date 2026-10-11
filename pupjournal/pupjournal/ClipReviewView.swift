@@ -26,24 +26,30 @@ final class PlaybackClock {
     }
 }
 
-/// Plays an analyzed clip with the dog skeleton drawn over it.
+/// Plays an analyzed clip with the dog skeleton drawn over it, and lets the user pick one dog to follow.
 struct ClipReviewView: View {
     let analysis: ClipAnalysis
     let player: AVPlayer
     @State private var clock = PlaybackClock()
+    /// The chosen dog in every frame, once the user has tapped one.
+    @State private var trackedDog: [TrackedDog]?
+    @State private var isChoosingDog = false
+    @State private var tapHint: String?
+
+    private var frameIndex: Int? { analysis.frameIndex(at: clock.seconds) }
 
     var body: some View {
         VStack(spacing: 12) {
             VideoPlayer(player: player)
-                .overlay {
-                    SkeletonOverlay(frame: analysis.frame(at: clock.seconds), videoSize: analysis.videoSize)
-                }
+                .overlay { skeletonLayer }
+                .overlay(alignment: .top) { banner }
                 .clipShape(.rect(cornerRadius: 12))
 
-            Text("Dog found in \(analysis.framesWithDog) of \(analysis.frames.count) frames")
+            Text(summary)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
             BodyPartLegend()
+            chooseDogButton
         }
         .padding()
         .onAppear {
@@ -55,18 +61,114 @@ struct ClipReviewView: View {
             clock.stop()
         }
     }
+
+    // MARK: - Skeleton
+
+    @ViewBuilder private var skeletonLayer: some View {
+        let frame = frameIndex.map { analysis.frames[$0] }
+        if isChoosingDog {
+            // Every dog is shown while choosing, and taps go to the skeleton layer, not the player.
+            GeometryReader { geometry in
+                ZStack {
+                    SkeletonOverlay(dogs: frame?.dogs ?? [], videoSize: analysis.videoSize)
+                    Color.clear
+                        .contentShape(.rect)
+                        .onTapGesture { location in chooseDog(at: location, in: geometry.size) }
+                }
+            }
+        } else if let trackedDog, let frameIndex {
+            switch trackedDog[frameIndex] {
+            case .found(let pose):
+                SkeletonOverlay(dogs: [pose], videoSize: analysis.videoSize)
+            case .holding(let pose):
+                SkeletonOverlay(dogs: [pose], videoSize: analysis.videoSize).opacity(0.4)
+            case .lost:
+                EmptyView()
+            }
+        } else {
+            SkeletonOverlay(dogs: frame?.dogs ?? [], videoSize: analysis.videoSize)
+        }
+    }
+
+    @ViewBuilder private var banner: some View {
+        if isChoosingDog {
+            BannerLabel(text: tapHint ?? "Tap your dog", systemImage: "hand.tap")
+        } else if let trackedDog, let frameIndex, case .lost = trackedDog[frameIndex] {
+            BannerLabel(text: "Lost your dog here", systemImage: "questionmark.circle")
+        }
+    }
+
+    // MARK: - Choosing a dog
+
+    private var summary: String {
+        guard let trackedDog else {
+            return "Dog found in \(analysis.framesWithDog) of \(analysis.frames.count) frames"
+        }
+        let found = trackedDog.count { if case .found = $0 { true } else { false } }
+        return "Following your dog: found in \(found) of \(trackedDog.count) frames"
+    }
+
+    @ViewBuilder private var chooseDogButton: some View {
+        if isChoosingDog {
+            Button("Cancel") {
+                isChoosingDog = false
+                tapHint = nil
+            }
+        } else {
+            Button(trackedDog == nil ? "Choose my dog" : "Choose a different dog", systemImage: "pawprint") {
+                player.pause()
+                tapHint = nil
+                isChoosingDog = true
+            }
+            .buttonStyle(.borderedProminent)
+        }
+    }
+
+    private func chooseDog(at location: CGPoint, in size: CGSize) {
+        guard let frameIndex else { return }
+        let videoRect = AVMakeRect(aspectRatio: analysis.videoSize, insideRect: CGRect(origin: .zero, size: size))
+        // Convert the tap to Vision's coordinates: 0 to 1 across the picture, origin at the bottom left.
+        let tap = CGPoint(
+            x: (location.x - videoRect.minX) / videoRect.width,
+            y: 1 - (location.y - videoRect.minY) / videoRect.height)
+        guard let dogIndex = DogTracker.dogIndex(nearestTo: tap, in: analysis.frames[frameIndex]) else {
+            tapHint = analysis.frames[frameIndex].dogs.isEmpty
+                ? "No dog found at this moment. Cancel, move the video, and try again."
+                : "Tap on one of the skeletons"
+            return
+        }
+        trackedDog = DogTracker.follow(dogIndex, from: frameIndex, in: analysis.frames)
+        isChoosingDog = false
+        tapHint = nil
+        player.play()
+    }
 }
 
-/// Draws the skeleton of every dog found in one frame, lined up with the video picture.
+/// A short message shown at the top of the video.
+struct BannerLabel: View {
+    let text: String
+    let systemImage: String
+
+    var body: some View {
+        Label(text, systemImage: systemImage)
+            .font(.subheadline.weight(.semibold))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(.ultraThinMaterial, in: .capsule)
+            .padding(.top, 12)
+            .allowsHitTesting(false)
+    }
+}
+
+/// Draws the skeletons of the given dogs, lined up with the video picture.
 struct SkeletonOverlay: View {
-    let frame: PoseFrame?
+    let dogs: [DogPose]
     let videoSize: CGSize
 
     var body: some View {
         Canvas { context, size in
-            guard let frame else { return }
             let videoRect = AVMakeRect(aspectRatio: videoSize, insideRect: CGRect(origin: .zero, size: size))
-            for dog in frame.dogs {
+            for dog in dogs {
                 draw(dog, in: videoRect, on: &context)
             }
         }

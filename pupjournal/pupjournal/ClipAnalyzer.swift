@@ -39,6 +39,7 @@ nonisolated enum ClipAnalyzer {
     static func detectDogs(in image: CGImage) throws -> [DogPose] {
         let request = VNDetectAnimalBodyPoseRequest()
         try VNImageRequestHandler(cgImage: image).perform([request])
+        let pixels = FramePixels(image)
         return (request.results ?? []).map { observation in
             let points = (try? observation.recognizedPoints(.all)) ?? [:]
             var joints: [DogJoint: CGPoint] = [:]
@@ -47,7 +48,9 @@ nonisolated enum ClipAnalyzer {
                     joints[joint] = point.location
                 }
             }
-            return DogPose(joints: joints)
+            var pose = DogPose(joints: joints)
+            pose.coatColor = pixels?.averageColor(around: pose.bodyPoints)
+            return pose
         }
     }
 }

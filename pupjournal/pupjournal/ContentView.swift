@@ -46,6 +46,7 @@ struct ContentView: View {
             .padding(40)
         case .ready(let analysis, let player):
             ClipReviewView(analysis: analysis, player: player)
+                .id(ObjectIdentifier(player))  // a new video starts with no dog chosen
         case .failed(let message):
             ContentUnavailableView {
                 Label("Couldn't analyze that video", systemImage: "exclamationmark.triangle")

@@ -97,6 +97,36 @@ nonisolated enum DogJoint: CaseIterable, Hashable, Sendable {
 /// Points are normalized (0...1) with the origin at the bottom left, as Vision reports them.
 nonisolated struct DogPose: Sendable {
     let joints: [DogJoint: CGPoint]
+    /// The color of the dog's body, when it could be sampled.
+    var coatColor: CoatColor? = nil
+
+    /// The smallest rectangle containing every joint found.
+    var bounds: CGRect? {
+        let points = joints.values
+        guard let minX = points.map(\.x).min(), let maxX = points.map(\.x).max(),
+            let minY = points.map(\.y).min(), let maxY = points.map(\.y).max()
+        else { return nil }
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    }
+
+    /// Where the dog is: the middle of its body if found, otherwise the middle of its joints.
+    var center: CGPoint? {
+        let points = bodyPoints.isEmpty ? Array(joints.values) : bodyPoints
+        guard !points.isEmpty else { return nil }
+        let count = Double(points.count)
+        return CGPoint(x: points.map(\.x).reduce(0, +) / count, y: points.map(\.y).reduce(0, +) / count)
+    }
+
+    /// Points on the dog's torso, where the coat color is least likely to be mixed with background.
+    var bodyPoints: [CGPoint] {
+        guard let neck = joints[.neck] else { return [joints[.tailTop]].compactMap { $0 } }
+        guard let tail = joints[.tailTop] else { return [neck] }
+        // Five evenly spaced points along the back, from the neck to the base of the tail.
+        return (0...4).map { step in
+            let fraction = Double(step) / 4
+            return CGPoint(x: neck.x + (tail.x - neck.x) * fraction, y: neck.y + (tail.y - neck.y) * fraction)
+        }
+    }
 }
 
 /// Every dog found in one sampled frame of a clip.
@@ -114,10 +144,15 @@ nonisolated struct ClipAnalysis: Sendable {
 
     var framesWithDog: Int { frames.count { !$0.dogs.isEmpty } }
 
-    /// The sampled frame closest to a playback time.
-    func frame(at seconds: Double) -> PoseFrame? {
+    /// The index of the sampled frame closest to a playback time.
+    func frameIndex(at seconds: Double) -> Int? {
         guard !frames.isEmpty, seconds.isFinite else { return nil }
         let index = Int((seconds * framesPerSecond).rounded())
-        return frames[min(max(index, 0), frames.count - 1)]
+        return min(max(index, 0), frames.count - 1)
+    }
+
+    /// The sampled frame closest to a playback time.
+    func frame(at seconds: Double) -> PoseFrame? {
+        frameIndex(at: seconds).map { frames[$0] }
     }
 }
