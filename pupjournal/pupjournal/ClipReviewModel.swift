@@ -1,0 +1,74 @@
+import AVFoundation
+import CoreTransferable
+import Observation
+import PhotosUI
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// A video chosen from Photos, copied to a temporary file the app can read.
+nonisolated struct PickedMovie: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { movie in
+            SentTransferredFile(movie.url)
+        } importing: { received in
+            let copy = URL.temporaryDirectory.appending(path: "\(UUID().uuidString).\(received.file.pathExtension)")
+            try FileManager.default.copyItem(at: received.file, to: copy)
+            return PickedMovie(url: copy)
+        }
+    }
+}
+
+/// Loads a chosen video, analyzes it, and holds what the review screen shows.
+@Observable
+final class ClipReviewModel {
+    enum State {
+        case empty
+        case importing
+        case analyzing(progress: Double)
+        case ready(ClipAnalysis, AVPlayer)
+        case failed(String)
+    }
+
+    private(set) var state: State = .empty
+    private var loadTask: Task<Void, Never>?
+    private var movieURL: URL?
+
+    func load(_ item: PhotosPickerItem) {
+        loadTask?.cancel()
+        removeMovieFile()
+        state = .importing
+        loadTask = Task {
+            do {
+                guard let movie = try await item.loadTransferable(type: PickedMovie.self) else {
+                    state = .failed("That video couldn't be opened. Try choosing another one.")
+                    return
+                }
+                movieURL = movie.url
+                state = .analyzing(progress: 0)
+                let analysis = try await ClipAnalyzer.analyze(movie.url) { fraction in
+                    Task { @MainActor in self.updateProgress(fraction) }
+                }
+                if analysis.framesWithDog == 0 {
+                    state = .failed("No dog was found in this video. Try a clip where your dog's whole body is visible.")
+                } else {
+                    state = .ready(analysis, AVPlayer(url: movie.url))
+                }
+            } catch is CancellationError {
+                // A newer video was chosen; its load replaces this one.
+            } catch {
+                state = .failed("Something went wrong reading this video (\(error.localizedDescription)). Try another one.")
+            }
+        }
+    }
+
+    private func updateProgress(_ fraction: Double) {
+        if case .analyzing = state { state = .analyzing(progress: fraction) }
+    }
+
+    private func removeMovieFile() {
+        if let movieURL { try? FileManager.default.removeItem(at: movieURL) }
+        movieURL = nil
+    }
+}

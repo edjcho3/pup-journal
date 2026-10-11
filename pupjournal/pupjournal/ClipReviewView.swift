@@ -1,0 +1,112 @@
+import AVFoundation
+import AVKit
+import Observation
+import SwiftUI
+
+/// Publishes the player's current time so views that depend on it redraw as the video plays.
+@Observable
+final class PlaybackClock {
+    private(set) var seconds = 0.0
+    private var player: AVPlayer?
+    private var observer: Any?
+
+    func start(_ player: AVPlayer) {
+        stop()
+        self.player = player
+        let interval = CMTime(value: 1, timescale: 30)
+        observer = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] time in
+            MainActor.assumeIsolated { self?.seconds = time.seconds }
+        }
+    }
+
+    func stop() {
+        if let observer { player?.removeTimeObserver(observer) }
+        observer = nil
+        player = nil
+    }
+}
+
+/// Plays an analyzed clip with the dog skeleton drawn over it.
+struct ClipReviewView: View {
+    let analysis: ClipAnalysis
+    let player: AVPlayer
+    @State private var clock = PlaybackClock()
+
+    var body: some View {
+        VStack(spacing: 12) {
+            VideoPlayer(player: player)
+                .overlay {
+                    SkeletonOverlay(frame: analysis.frame(at: clock.seconds), videoSize: analysis.videoSize)
+                }
+                .clipShape(.rect(cornerRadius: 12))
+
+            Text("Dog found in \(analysis.framesWithDog) of \(analysis.frames.count) frames")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            BodyPartLegend()
+        }
+        .padding()
+        .onAppear {
+            clock.start(player)
+            player.play()
+        }
+        .onDisappear {
+            player.pause()
+            clock.stop()
+        }
+    }
+}
+
+/// Draws the skeleton of every dog found in one frame, lined up with the video picture.
+struct SkeletonOverlay: View {
+    let frame: PoseFrame?
+    let videoSize: CGSize
+
+    var body: some View {
+        Canvas { context, size in
+            guard let frame else { return }
+            let videoRect = AVMakeRect(aspectRatio: videoSize, insideRect: CGRect(origin: .zero, size: size))
+            for dog in frame.dogs {
+                draw(dog, in: videoRect, on: &context)
+            }
+        }
+        .allowsHitTesting(false)  // let taps reach the player's controls
+    }
+
+    private func draw(_ dog: DogPose, in videoRect: CGRect, on context: inout GraphicsContext) {
+        // Vision puts (0, 0) at the bottom left; the screen puts it at the top left.
+        func screenPoint(_ joint: DogJoint) -> CGPoint? {
+            guard let point = dog.joints[joint] else { return nil }
+            return CGPoint(x: videoRect.minX + point.x * videoRect.width, y: videoRect.minY + (1 - point.y) * videoRect.height)
+        }
+        var lines = Path()
+        for (from, to) in DogJoint.skeletonLines {
+            guard let start = screenPoint(from), let end = screenPoint(to) else { continue }
+            lines.move(to: start)
+            lines.addLine(to: end)
+        }
+        context.stroke(lines, with: .color(.white.opacity(0.8)), lineWidth: 2)
+        for joint in DogJoint.allCases {
+            guard let part = joint.bodyPart, let center = screenPoint(joint) else { continue }
+            let dot = CGRect(x: center.x - 5, y: center.y - 5, width: 10, height: 10)
+            context.fill(Path(ellipseIn: dot), with: .color(part.color))
+        }
+    }
+}
+
+/// Explains which color is which body part.
+struct BodyPartLegend: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            ForEach(BodyPart.allCases, id: \.self) { part in
+                HStack(spacing: 4) {
+                    Circle().fill(part.color).frame(width: 10, height: 10)
+                    Text(part.name)
+                }
+            }
+        }
+        .font(.caption)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+    }
+}
