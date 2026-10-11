@@ -94,7 +94,7 @@ struct ClipReviewView: View {
         if isChoosingDog {
             BannerLabel(text: tapHint ?? "Tap your dog", systemImage: "hand.tap")
         } else if let trackedDog, let frameIndex, case .lost = trackedDog[frameIndex] {
-            BannerLabel(text: "Lost your dog here", systemImage: "questionmark.circle")
+            BannerLabel(text: "Can't see enough of your dog here", systemImage: "eye.slash")
         }
     }
 

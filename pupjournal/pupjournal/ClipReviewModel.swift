@@ -56,11 +56,18 @@ final class ClipReviewModel {
                     state = .ready(analysis, AVPlayer(url: movie.url))
                 }
             } catch is CancellationError {
-                // A newer video was chosen; its load replaces this one.
+                // A newer video was chosen or the screen closed; nothing to show.
             } catch {
                 state = .failed("Something went wrong reading this video (\(error.localizedDescription)). Try another one.")
             }
         }
+    }
+
+    /// Stops any work in progress and deletes the copied video, for when the screen closes.
+    func cancel() {
+        loadTask?.cancel()
+        loadTask = nil
+        removeMovieFile()
     }
 
     private func updateProgress(_ fraction: Double) {

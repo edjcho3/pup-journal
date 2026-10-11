@@ -5,8 +5,6 @@ import Vision
 /// Finds dog skeletons in a video by sampling frames and running Vision's animal pose detection.
 nonisolated enum ClipAnalyzer {
     static let framesPerSecond = 10.0
-    /// Joints Vision is less sure about than this are left out.
-    static let minimumConfidence: Float = 0.3
 
     /// Analyzes the whole clip off the main thread, reporting progress from 0 to 1.
     @concurrent
@@ -37,20 +35,6 @@ nonisolated enum ClipAnalyzer {
     }
 
     static func detectDogs(in image: CGImage) throws -> [DogPose] {
-        let request = VNDetectAnimalBodyPoseRequest()
-        try VNImageRequestHandler(cgImage: image).perform([request])
-        let pixels = FramePixels(image)
-        return (request.results ?? []).map { observation in
-            let points = (try? observation.recognizedPoints(.all)) ?? [:]
-            var joints: [DogJoint: CGPoint] = [:]
-            for joint in DogJoint.allCases {
-                if let point = points[joint.visionName], point.confidence >= minimumConfidence {
-                    joints[joint] = point.location
-                }
-            }
-            var pose = DogPose(joints: joints)
-            pose.coatColor = pixels?.averageColor(around: pose.bodyPoints)
-            return pose
-        }
+        try DogPoseDetector.detectDogs(using: VNImageRequestHandler(cgImage: image), pixels: FramePixels(image))
     }
 }

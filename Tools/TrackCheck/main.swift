@@ -7,7 +7,7 @@
 //   dog nearest that point and saves frames showing the chosen dog in color, others in gray.
 //
 // Build together with the app's analysis files:
-//   swiftc -O Tools/TrackCheck/main.swift pupjournal/pupjournal/{DogPose,CoatColor,ClipAnalyzer,DogTracker}.swift -o build/TrackCheck
+//   swiftc -O Tools/TrackCheck/main.swift pupjournal/pupjournal/{DogPose,DogPoseDetector,CoatColor,ClipAnalyzer,DogTracker}.swift -o build/TrackCheck
 
 import AVFoundation
 import CoreGraphics
