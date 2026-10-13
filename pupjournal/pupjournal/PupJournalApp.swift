@@ -1,11 +1,12 @@
+import SwiftData
 import SwiftUI
 
-@main struct MyApp: App {
+@main
+struct PupJournalApp: App {
     var body: some Scene {
         WindowGroup {
-            
             ContentView()
-            
         }
+        .modelContainer(for: TrainingCommand.self)
     }
 }
