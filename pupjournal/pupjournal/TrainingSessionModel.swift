@@ -99,6 +99,13 @@ final class TrainingSessionModel {
         _ = reps.popLast()
     }
 
+    /// Takes back the most recent rep of one command.
+    func removeLastRep(for commandName: String) {
+        if let index = reps.lastIndex(where: { $0.commandName == commandName }) {
+            reps.remove(at: index)
+        }
+    }
+
     func count(for commandName: String) -> Int {
         reps.count { $0.commandName == commandName }
     }

@@ -156,3 +156,22 @@ struct AwaitedCommandTests {
         #expect(session.awaited == nil)
     }
 }
+
+struct RemoveRepTests {
+    @Test func minusRemovesOnlyThatCommandsLatestRep() {
+        let session = TrainingSessionModel()
+        session.markRep(for: "Sit")
+        session.markRep(for: "Down")
+        session.markRep(for: "Sit")
+        session.removeLastRep(for: "Sit")
+        #expect(session.count(for: "Sit") == 1)
+        #expect(session.count(for: "Down") == 1)
+        #expect(session.reps.map(\.commandName) == ["Sit", "Down"])
+    }
+
+    @Test func minusDoesNothingWhenThereAreNoReps() {
+        let session = TrainingSessionModel()
+        session.removeLastRep(for: "Sit")
+        #expect(session.reps.isEmpty)
+    }
+}

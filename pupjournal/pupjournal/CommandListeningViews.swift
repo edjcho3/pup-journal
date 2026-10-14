@@ -63,39 +63,61 @@ struct AwaitedCommandBanner: View {
     }
 }
 
-/// The trainer's commands with this session's counts. Tapping a command counts a rep.
+/// The trainer's commands with this session's counts, with − and + to adjust each one.
+/// The command the app is waiting for is highlighted.
 struct CommandTable: View {
     let commands: [TrainingCommand]
     let session: TrainingSessionModel
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 2) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                 ForEach(commands) { command in
-                    let isAwaited = session.awaited?.commandName == command.name
-                    Button {
+                    CommandCounter(
+                        name: command.name, count: session.count(for: command.name),
+                        isAwaited: session.awaited?.commandName == command.name
+                    ) {
                         session.markRep(for: command.name)
-                    } label: {
-                        HStack {
-                            Text(command.name).lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text("\(session.count(for: command.name))").monospacedDigit().bold()
-                        }
-                        .font(.subheadline)
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 36)
-                        .background(isAwaited ? Color.accentColor : .clear, in: .rect(cornerRadius: 8))
-                        .foregroundStyle(isAwaited ? .white : .primary)
-                        .contentShape(.rect)
+                    } onRemove: {
+                        session.removeLastRep(for: command.name)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Counts one \(command.name)")
                 }
             }
-            .padding(4)
         }
-        .frame(width: 130)
-        .background(.ultraThinMaterial, in: .rect(cornerRadius: 12))
+    }
+}
+
+/// One command's name and count with − and + buttons.
+struct CommandCounter: View {
+    let name: String
+    let count: Int
+    let isAwaited: Bool
+    let onAdd: () -> Void
+    let onRemove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(name)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 2)
+            Button("Remove a \(name) rep", systemImage: "minus.circle", action: onRemove)
+                .disabled(count == 0)
+            Text("\(count)")
+                .font(.headline.monospacedDigit())
+                .frame(minWidth: 22)
+            Button("Add a \(name) rep", systemImage: "plus.circle.fill", action: onAdd)
+        }
+        .labelStyle(.iconOnly)
+        .font(.title3)
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 10)
+        .frame(minHeight: 48)
+        .background(isAwaited ? Color.accentColor.opacity(0.25) : Color.secondary.opacity(0.12), in: .rect(cornerRadius: 10))
+        .overlay {
+            if isAwaited { RoundedRectangle(cornerRadius: 10).stroke(Color.accentColor, lineWidth: 2) }
+        }
     }
 }
 

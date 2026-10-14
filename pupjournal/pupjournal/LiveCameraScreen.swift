@@ -45,8 +45,8 @@ struct LiveCameraScreen: View {
     }
 }
 
-/// The running camera with training controls: the command table on the right, the
-/// "Waiting for…" banner on top, and the Listen button below.
+/// The running camera with training controls: the "Waiting for…" banner on the picture,
+/// and the command table and Listen button below it.
 struct CameraTrainingView: View {
     let camera: LiveCameraModel
     @Query(sort: \TrainingCommand.sortOrder) private var commands: [TrainingCommand]
@@ -60,18 +60,24 @@ struct CameraTrainingView: View {
             CameraPreview(session: camera.session)
                 .overlay { SkeletonOverlay(dogs: camera.dogs, videoSize: camera.frameSize) }
                 .overlay { RepCountedCheck(repCount: session.reps.count) }
-                .overlay(alignment: .topLeading) {
+                .overlay(alignment: .top) {
                     AwaitedCommandBanner(session: session).padding(8)
                 }
-                .overlay(alignment: .trailing) {
-                    CommandTable(commands: commands, session: session)
+                .overlay(alignment: .bottom) {
+                    Text(camera.dogs.isEmpty ? "Point the camera at your dog" : dogsInViewText)
+                        .font(.caption)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(.ultraThinMaterial, in: .capsule)
                         .padding(8)
-                        .padding(.top, session.awaited == nil ? 0 : 64)
                 }
-                .clipShape(.rect(cornerRadius: 12))
-            Text(camera.dogs.isEmpty ? "Point the camera at your dog" : dogsInViewText)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+                // Size the box to the picture, so there are no black bars and the rounded
+                // corners belong to the picture itself.
+                .aspectRatio(camera.frameSize.width / camera.frameSize.height, contentMode: .fit)
+                .clipShape(.rect(cornerRadius: 24))
+                .frame(maxWidth: .infinity)
+            CommandTable(commands: commands, session: session)
+                .frame(height: 220)
             ListenButton(listener: listener) {
                 Task { await startListening() }
             } onStop: {
