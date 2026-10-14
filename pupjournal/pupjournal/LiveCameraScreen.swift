@@ -1,8 +1,10 @@
 import AVFoundation
+import SwiftData
 import SwiftUI
 import UIKit
 
-/// Shows the live camera with a skeleton drawn on every dog in view.
+/// The live camera with a skeleton on every dog in view, where training happens: listen for
+/// spoken commands and count reps from the command table.
 struct LiveCameraScreen: View {
     @State private var camera = LiveCameraModel()
     @Environment(\.openURL) private var openURL
@@ -20,16 +22,7 @@ struct LiveCameraScreen: View {
         case .starting:
             ProgressView("Starting camera…")
         case .running:
-            VStack(spacing: 12) {
-                CameraPreview(session: camera.session)
-                    .overlay { SkeletonOverlay(dogs: camera.dogs, videoSize: camera.frameSize) }
-                    .clipShape(.rect(cornerRadius: 12))
-                Text(camera.dogs.isEmpty ? "Point the camera at your dog" : dogsInViewText)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                BodyPartLegend()
-            }
-            .padding()
+            CameraTrainingView(camera: camera)
         case .denied:
             ContentUnavailableView {
                 Label("Camera access is off", systemImage: "camera")
@@ -50,9 +43,74 @@ struct LiveCameraScreen: View {
                 "The camera stopped", systemImage: "exclamationmark.triangle", description: Text(message))
         }
     }
+}
+
+/// The running camera with training controls: the command table on the right, the
+/// "Waiting for…" banner on top, and the Listen button below.
+struct CameraTrainingView: View {
+    let camera: LiveCameraModel
+    @Query(sort: \TrainingCommand.sortOrder) private var commands: [TrainingCommand]
+    @AppStorage("dogName") private var dogName = ""
+    @State private var session = TrainingSessionModel()
+    @State private var listener = CommandListener()
+    @State private var isEditingCommands = false
+
+    var body: some View {
+        VStack(spacing: 10) {
+            CameraPreview(session: camera.session)
+                .overlay { SkeletonOverlay(dogs: camera.dogs, videoSize: camera.frameSize) }
+                .overlay { RepCountedCheck(repCount: session.reps.count) }
+                .overlay(alignment: .topLeading) {
+                    AwaitedCommandBanner(session: session).padding(8)
+                }
+                .overlay(alignment: .trailing) {
+                    CommandTable(commands: commands, session: session)
+                        .padding(8)
+                        .padding(.top, session.awaited == nil ? 0 : 64)
+                }
+                .clipShape(.rect(cornerRadius: 12))
+            Text(camera.dogs.isEmpty ? "Point the camera at your dog" : dogsInViewText)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            ListenButton(listener: listener) {
+                Task { await startListening() }
+            } onStop: {
+                listener.stop()
+                session.cancelAwaited()
+            }
+        }
+        .padding()
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Edit commands", systemImage: "list.bullet") { isEditingCommands = true }
+            }
+        }
+        .sheet(isPresented: $isEditingCommands) { CommandEditorScreen() }
+        .onChange(of: isEditingCommands) { _, isEditing in
+            // Restart listening after editing so new words are heard.
+            if !isEditing && listener.isOn {
+                listener.stop()
+                Task { await startListening() }
+            }
+        }
+        .task(id: session.awaited) {
+            // End the wait when the dog's time is up.
+            guard let secondsLeft = session.secondsLeftForAwaited else { return }
+            try? await Task.sleep(for: .seconds(secondsLeft))
+            session.expireAwaitedIfTimeIsUp()
+        }
+        .onDisappear { listener.stop() }
+    }
 
     private var dogsInViewText: String {
         camera.dogs.count == 1 ? "1 dog in view" : "\(camera.dogs.count) dogs in view"
+    }
+
+    private func startListening() async {
+        let extraHints = dogName.isEmpty ? [] : [dogName]
+        await listener.start(commands: commands.map(\.spokenCommand), extraHints: extraHints) { commandName in
+            session.heard(commandName)
+        }
     }
 }
 

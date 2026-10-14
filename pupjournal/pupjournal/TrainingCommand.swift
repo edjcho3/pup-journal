@@ -46,18 +46,26 @@ final class TrainingCommand {
         return words
     }
 
-    /// The commands a new user starts with, taken from the original prototype.
+    /// The commands a new user starts with: the original prototype's, plus the ones Cosmo knows.
     static let starterCommands: [(name: String, words: [String], action: DetectableAction)] = [
         ("Sit", ["sit"], .sit),
-        ("Down", ["down", "lie down"], .down),
+        ("Down", ["down", "lay", "lie down", "lay down"], .down),
         ("Stay", ["stay"], .none),
         ("Come", ["come", "here"], .none),
+        ("Shake", ["shake", "paw"], .none),
+        ("Crate", ["crate"], .none),
+        ("Drop", ["drop", "drop it"], .none),
         ("Heel", ["heel"], .none),
         ("Leave it", ["leave it"], .none),
         ("Touch", ["touch"], .none),
         ("Spin", ["spin"], .none),
         ("Place", ["place"], .none),
     ]
+
+    /// The command's words, as a plain value the speech listener can use.
+    var spokenCommand: SpokenCommand {
+        SpokenCommand(name: name, words: spokenWords)
+    }
 
     /// Adds the starter commands the first time the app runs.
     static func insertStarterCommandsIfEmpty(in context: ModelContext) throws {

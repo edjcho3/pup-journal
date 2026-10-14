@@ -20,11 +20,22 @@ struct SessionSummary: Identifiable, Equatable {
     static func == (lhs: SessionSummary, rhs: SessionSummary) -> Bool { lhs.id == rhs.id }
 }
 
-/// Times a training session and counts reps per command.
+/// A command the trainer just said, which the dog now has a short time to do.
+struct AwaitedCommand: Equatable {
+    let commandName: String
+    let heardAt: Date
+}
+
+/// Times a training session, counts reps per command, and tracks the command the trainer
+/// just said.
 @Observable
 final class TrainingSessionModel {
+    /// How long the dog has to do a command after it is said.
+    static let secondsToWait: TimeInterval = 10
+
     private(set) var reps: [LoggedRep] = []
     private(set) var isRunning = false
+    private(set) var awaited: AwaitedCommand?
     private var timeBeforeLastStart: TimeInterval = 0
     private var lastStart: Date?
     private let now: () -> Date
@@ -52,9 +63,34 @@ final class TrainingSessionModel {
         isRunning = false
     }
 
-    /// Counts a rep. The timer starts with the first rep, as in the prototype.
+    /// Starts waiting for the dog to do a command the trainer just said. A new command
+    /// replaces the old one.
+    func heard(_ commandName: String) {
+        start()
+        awaited = AwaitedCommand(commandName: commandName, heardAt: now())
+    }
+
+    func cancelAwaited() {
+        awaited = nil
+    }
+
+    /// Seconds left to do the awaited command, or nil if nothing is awaited or time is up.
+    var secondsLeftForAwaited: TimeInterval? {
+        guard let awaited else { return nil }
+        let left = Self.secondsToWait - now().timeIntervalSince(awaited.heardAt)
+        return left > 0 ? left : nil
+    }
+
+    /// Stops waiting once the time is up.
+    func expireAwaitedIfTimeIsUp() {
+        if awaited != nil && secondsLeftForAwaited == nil { awaited = nil }
+    }
+
+    /// Counts a rep. The timer starts with the first rep, as in the prototype. A rep of the
+    /// awaited command ends the wait.
     func markRep(for commandName: String, automatically: Bool = false) {
         start()
+        if awaited?.commandName == commandName { awaited = nil }
         reps.append(LoggedRep(commandName: commandName, secondsIntoSession: elapsed, markedAutomatically: automatically))
     }
 

@@ -85,3 +85,74 @@ struct TrainingCommandTests {
         #expect(commands.first?.detectableAction == .sit)
     }
 }
+
+struct CommandMatcherTests {
+    let commands = [
+        SpokenCommand(name: "Sit", words: ["sit"]),
+        SpokenCommand(name: "Down", words: ["down", "lay", "lie down"]),
+    ]
+
+    @Test func hearsACommandInsideASentence() {
+        var matcher = CommandMatcher(commands: commands)
+        #expect(matcher.newCommand(in: "Okay no Cosmo") == nil)
+        #expect(matcher.newCommand(in: "Okay no Cosmo, lay!") == "Down")
+    }
+
+    @Test func doesNotRepeatACommandAsTheTranscriptGrows() {
+        var matcher = CommandMatcher(commands: commands)
+        #expect(matcher.newCommand(in: "sit") == "Sit")
+        #expect(matcher.newCommand(in: "sit good boy") == nil)
+        #expect(matcher.newCommand(in: "sit good boy sit") == "Sit")
+    }
+
+    @Test func matchesWholeWordsOnly() {
+        var matcher = CommandMatcher(commands: commands)
+        // "play" contains "lay" but is a different word.
+        #expect(matcher.newCommand(in: "go play") == nil)
+    }
+
+    @Test func checksAlternativeGuessesForAMisheardCommand() {
+        // From IMG_1813: the top guess heard "play", a lower guess heard "lay".
+        var matcher = CommandMatcher(commands: commands)
+        #expect(matcher.newCommand(inAnyOf: ["No play", "Now play", "No lay"]) == "Down")
+    }
+
+    @Test func theLastCommandSaidWins() {
+        var matcher = CommandMatcher(commands: commands)
+        #expect(matcher.newCommand(in: "sit no lie down") == "Down")
+    }
+}
+
+struct AwaitedCommandTests {
+    let clock = TestClock()
+
+    private func makeSession() -> TrainingSessionModel {
+        TrainingSessionModel(now: { [clock] in clock.now })
+    }
+
+    @Test func waitsTenSecondsAfterACommandIsHeard() {
+        let session = makeSession()
+        session.heard("Sit")
+        clock.advance(4)
+        #expect(session.secondsLeftForAwaited == 6)
+        clock.advance(6)
+        session.expireAwaitedIfTimeIsUp()
+        #expect(session.awaited == nil)
+    }
+
+    @Test func aRepOfTheAwaitedCommandEndsTheWait() {
+        let session = makeSession()
+        session.heard("Sit")
+        session.markRep(for: "Down")
+        #expect(session.awaited?.commandName == "Sit")
+        session.markRep(for: "Sit")
+        #expect(session.awaited == nil)
+    }
+
+    @Test func cancelStopsWaiting() {
+        let session = makeSession()
+        session.heard("Down")
+        session.cancelAwaited()
+        #expect(session.awaited == nil)
+    }
+}
