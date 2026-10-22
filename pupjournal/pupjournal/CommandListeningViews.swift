@@ -68,6 +68,8 @@ struct AwaitedCommandBanner: View {
 struct CommandTable: View {
     let commands: [TrainingCommand]
     let session: TrainingSessionModel
+    let onAdd: (String) -> Void
+    let onRemove: (String) -> Void
 
     var body: some View {
         ScrollView {
@@ -77,9 +79,9 @@ struct CommandTable: View {
                         name: command.name, count: session.count(for: command.name),
                         isAwaited: session.awaited?.commandName == command.name
                     ) {
-                        session.markRep(for: command.name)
+                        onAdd(command.name)
                     } onRemove: {
-                        session.removeLastRep(for: command.name)
+                        onRemove(command.name)
                     }
                 }
             }

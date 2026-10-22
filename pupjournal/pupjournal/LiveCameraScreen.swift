@@ -54,6 +54,7 @@ struct CameraTrainingView: View {
     @State private var session = TrainingSessionModel()
     @State private var listener = CommandListener()
     @State private var isEditingCommands = false
+    @Environment(\.modelContext) private var modelContext
 
     var body: some View {
         VStack(spacing: 10) {
@@ -76,8 +77,15 @@ struct CameraTrainingView: View {
                 .aspectRatio(camera.frameSize.width / camera.frameSize.height, contentMode: .fit)
                 .clipShape(.rect(cornerRadius: 24))
                 .frame(maxWidth: .infinity)
-            CommandTable(commands: commands, session: session)
-                .frame(height: 220)
+            CommandTable(commands: commands, session: session) { commandName in
+                let rep = session.markRep(for: commandName)
+                RepRecord.save(rep, on: .now, source: .tapped, in: modelContext)
+            } onRemove: { commandName in
+                if let rep = session.removeLastRep(for: commandName) {
+                    RepRecord.delete(repID: rep.id, in: modelContext)
+                }
+            }
+            .frame(height: 220)
             ListenButton(listener: listener) {
                 Task { await startListening() }
             } onStop: {

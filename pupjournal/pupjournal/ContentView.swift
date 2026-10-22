@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The places the home page leads to.
 enum AppScreen: Hashable {
-    case training
+    case trainingSessions
     case liveCamera
     case videoReview
 }
@@ -16,7 +16,7 @@ struct ContentView: View {
             HomeView()
                 .navigationDestination(for: AppScreen.self) { screen in
                     switch screen {
-                    case .training: TrainingSessionScreen()
+                    case .trainingSessions: TrainingSessionsScreen()
                     case .liveCamera: LiveCameraScreen()
                     case .videoReview: VideoReviewScreen()
                     }
@@ -44,11 +44,11 @@ struct HomeView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             Spacer()
-            NavigationLink(value: AppScreen.training) {
-                HomeOption(title: "Start training", detail: "Count reps for each command", systemImage: "checklist")
-            }
             NavigationLink(value: AppScreen.liveCamera) {
-                HomeOption(title: "Open camera", detail: "Watch your dog live", systemImage: "camera")
+                HomeOption(title: "Open camera", detail: "Train with voice commands", systemImage: "camera")
+            }
+            NavigationLink(value: AppScreen.trainingSessions) {
+                HomeOption(title: "Training sessions", detail: "See and log each day's training", systemImage: "calendar")
             }
             NavigationLink(value: AppScreen.videoReview) {
                 HomeOption(title: "Review a video", detail: "Analyze a clip from your Photos", systemImage: "film")
@@ -87,5 +87,5 @@ struct HomeOption: View {
 
 #Preview {
     ContentView()
-        .modelContainer(for: TrainingCommand.self, inMemory: true)
+        .modelContainer(for: [TrainingCommand.self, RepRecord.self], inMemory: true)
 }

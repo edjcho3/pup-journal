@@ -1,11 +1,15 @@
 import SwiftData
 import SwiftUI
 
-/// Manual training: pick a command and tap Mark & reward each time the dog does it.
+/// Manual training log for one day: pick a command and tap Mark & reward each time the dog
+/// does it. Each rep is saved to that day in the Training sessions calendar.
 struct TrainingSessionScreen: View {
+    /// The calendar day the reps are logged on.
+    let day: DateComponents
     @Query(sort: \TrainingCommand.sortOrder) private var commands: [TrainingCommand]
     @AppStorage("dogName") private var dogName = ""
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
     @State private var session = TrainingSessionModel()
     @State private var selectedCommandName: String?
     @State private var summary: SessionSummary?
@@ -34,7 +38,7 @@ struct TrainingSessionScreen: View {
             }
             .padding()
         }
-        .navigationTitle("Training")
+        .navigationTitle(navigationTitle)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -51,6 +55,13 @@ struct TrainingSessionScreen: View {
                 session = TrainingSessionModel()
             }
         }
+    }
+
+    private var navigationTitle: String {
+        guard TrainingHistory.dayKey(day) != TrainingHistory.dayKey(.now),
+            let date = Calendar.current.date(from: day)
+        else { return "Log today's training" }
+        return "Log \(date.formatted(.dateTime.month(.abbreviated).day()))"
     }
 
     private var header: some View {
@@ -96,7 +107,10 @@ struct TrainingSessionScreen: View {
     private var markButton: some View {
         VStack(spacing: 6) {
             Button {
-                if let selectedCommand { session.markRep(for: selectedCommand) }
+                if let selectedCommand {
+                    let rep = session.markRep(for: selectedCommand)
+                    RepRecord.save(rep, on: TrainingHistory.loggingDate(for: day), source: .manual, in: modelContext)
+                }
             } label: {
                 VStack(spacing: 2) {
                     Text("Mark & reward").font(.title2.bold())
@@ -112,7 +126,9 @@ struct TrainingSessionScreen: View {
             HStack {
                 Text("Tap the moment your dog gets it right, just before the treat.")
                 Spacer()
-                Button("Undo", systemImage: "arrow.uturn.backward") { session.undoLastRep() }
+                Button("Undo", systemImage: "arrow.uturn.backward") {
+                    if let rep = session.undoLastRep() { RepRecord.delete(repID: rep.id, in: modelContext) }
+                }
                     .disabled(session.reps.isEmpty)
             }
             .font(.caption)

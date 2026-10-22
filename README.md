@@ -24,12 +24,16 @@ See [PLAN.md](PLAN.md) for where the project is headed.
    (Settings → Privacy & Security → Developer Mode), select it in the toolbar,
    and press **Run**.
 
+Apps signed with a free Personal Team stop opening after 7 days ("no longer
+available"). Reinstall from Xcode to renew it, and reinstall the day before
+showing the app to anyone.
+
 ## Tests
 
 Run in Xcode with **Product → Test** (⌘U), or from the command line:
 
 ```bash
-xcodebuild test -project pupjournal/pupjournal.xcodeproj -scheme pupjournal -destination 'platform=iOS Simulator,name=iPhone 17'
+xcodebuild test -project pupjournal/pupjournal.xcodeproj -scheme pupjournal -destination 'platform=iOS Simulator,name=iPhone 17' -parallel-testing-enabled NO
 ```
 
 ## Mac tools

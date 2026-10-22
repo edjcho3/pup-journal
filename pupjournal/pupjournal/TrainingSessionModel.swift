@@ -88,22 +88,26 @@ final class TrainingSessionModel {
 
     /// Counts a rep. The timer starts with the first rep, as in the prototype. A rep of the
     /// awaited command ends the wait.
-    func markRep(for commandName: String, automatically: Bool = false) {
+    @discardableResult
+    func markRep(for commandName: String, automatically: Bool = false) -> LoggedRep {
         start()
         if awaited?.commandName == commandName { awaited = nil }
-        reps.append(LoggedRep(commandName: commandName, secondsIntoSession: elapsed, markedAutomatically: automatically))
+        let rep = LoggedRep(commandName: commandName, secondsIntoSession: elapsed, markedAutomatically: automatically)
+        reps.append(rep)
+        return rep
     }
 
     /// Takes back the last rep, for a mistaken tap.
-    func undoLastRep() {
-        _ = reps.popLast()
+    @discardableResult
+    func undoLastRep() -> LoggedRep? {
+        reps.popLast()
     }
 
     /// Takes back the most recent rep of one command.
-    func removeLastRep(for commandName: String) {
-        if let index = reps.lastIndex(where: { $0.commandName == commandName }) {
-            reps.remove(at: index)
-        }
+    @discardableResult
+    func removeLastRep(for commandName: String) -> LoggedRep? {
+        guard let index = reps.lastIndex(where: { $0.commandName == commandName }) else { return nil }
+        return reps.remove(at: index)
     }
 
     func count(for commandName: String) -> Int {
