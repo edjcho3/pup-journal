@@ -5,6 +5,15 @@ import SwiftData
 enum DetectableAction: String, CaseIterable, Codable {
     case none, sit, down
 
+    /// The position the camera looks for, if this command has one.
+    var posture: DogPosture? {
+        switch self {
+        case .none: nil
+        case .sit: .sitting
+        case .down: .lyingDown
+        }
+    }
+
     var label: String {
         switch self {
         case .none: "Count by tapping"
@@ -61,6 +70,19 @@ final class TrainingCommand {
         ("Spin", ["spin"], .none),
         ("Place", ["place"], .none),
     ]
+
+    /// The words in `words` that another command already uses, directly or as a common
+    /// mishearing, each with that command's name. Saving them would make one spoken word
+    /// count for two commands.
+    static func conflicts(in words: [String], with otherCommands: [SpokenCommand]) -> [(word: String, usedBy: String)] {
+        words.compactMap { word in
+            let phrase = CommandSpotter.normalizedWords(word)
+            guard let other = otherCommands.first(where: { CommandSpotter.phrases(for: $0).contains(phrase) }) else {
+                return nil
+            }
+            return (word, other.name)
+        }
+    }
 
     /// The command's words, as a plain value the speech listener can use.
     var spokenCommand: SpokenCommand {

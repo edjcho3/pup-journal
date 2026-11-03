@@ -2,19 +2,15 @@ import AVFoundation
 import Observation
 import Speech
 
-/// One update from speech recognition: every guess at what was said so far.
-nonisolated struct RecognitionUpdate: Sendable {
-    let guesses: [String]
-    let isFinal: Bool
-    let failed: Bool
-}
-
-/// Listens to the microphone and reports each training command the trainer says.
+/// Listens to the microphone and reports each training command the trainer says, using
+/// Apple's on-device speech model (SpeechAnalyzer), which hears short commands far better
+/// than the older recognizer did on Edward's training clips.
 @Observable
 final class CommandListener {
     enum State: Equatable {
         case off
         case starting
+        case downloadingModel
         case listening
         case denied
         case unavailable
@@ -22,150 +18,173 @@ final class CommandListener {
     }
 
     private(set) var state: State = .off
-    /// The recognizer's best guess at what was said most recently, shown so the trainer can
-    /// see what the phone heard.
+    /// What the phone heard most recently, shown so the trainer can see what it understood.
     private(set) var lastHeard = ""
 
     private let audioEngine = AVAudioEngine()
-    private let audioSink = RecognitionAudioSink()
-    private var recognizer: SFSpeechRecognizer?
-    private var task: SFSpeechRecognitionTask?
-    private var matcher = CommandMatcher(commands: [])
-    private var hints: [String] = []
+    private let audioSink = AnalyzerAudioSink()
+    private var analyzer: SpeechAnalyzer?
+    private var resultsTask: Task<Void, Never>?
+    private var spotter = CommandSpotter(commands: [])
     private var onCommand: (String) -> Void = { _ in }
-    private var updates: AsyncStream<RecognitionUpdate>.Continuation?
-    private var updatesTask: Task<Void, Never>?
-    /// Failures in a row without hearing anything, to stop instead of retrying forever.
-    private var failuresInARow = 0
 
-    var isOn: Bool { state == .starting || state == .listening }
+    var isOn: Bool { [.starting, .downloadingModel, .listening].contains(state) }
 
-    /// Starts listening for `commands`. `extraHints` are other words the trainer often says,
-    /// such as the dog's name, which help the recognizer pick the right words.
-    func start(commands: [SpokenCommand], extraHints: [String], onCommand: @escaping (String) -> Void) async {
+    func start(commands: [SpokenCommand], onCommand: @escaping (String) -> Void) async {
         guard !isOn else { return }
         state = .starting
-        guard await Self.hasPermissions() else {
+        lastHeard = ""
+        spotter = CommandSpotter(commands: commands)
+        self.onCommand = onCommand
+        guard await AVAudioApplication.requestRecordPermission() else {
             state = .denied
             return
         }
-        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")), recognizer.isAvailable else {
+        guard let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale(identifier: "en-US")) else {
             state = .unavailable
             return
         }
-        self.recognizer = recognizer
-        self.matcher = CommandMatcher(commands: commands)
-        self.hints = commands.flatMap(\.words) + extraHints
-        self.onCommand = onCommand
-        failuresInARow = 0
-        lastHeard = ""
+        let transcriber = SpeechTranscriber(
+            // Quick first guesses (volatile, fast) let a command show up while it is being said.
+            locale: locale, transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults],
+            attributeOptions: [.audioTimeRange])
         do {
+            if let download = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+                state = .downloadingModel
+                try await download.downloadAndInstall()
+            }
+            guard state != .off else { return }  // stopped while downloading
+            guard let analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
+                state = .unavailable
+                return
+            }
+            let (inputs, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .measurement, options: [.defaultToSpeaker, .mixWithOthers])
             try session.setActive(true, options: .notifyOthersOnDeactivation)
-            let input = audioEngine.inputNode
-            input.installTap(
-                onBus: 0, bufferSize: 1024, format: input.outputFormat(forBus: 0), block: audioSink.tapBlock())
+            let microphone = audioEngine.inputNode
+            let microphoneFormat = microphone.outputFormat(forBus: 0)
+            try audioSink.prepare(from: microphoneFormat, to: analyzerFormat, sendingTo: continuation)
+            microphone.installTap(onBus: 0, bufferSize: 4096, format: microphoneFormat, block: audioSink.tapBlock())
             audioEngine.prepare()
             try audioEngine.start()
+
+            let analyzer = SpeechAnalyzer(modules: [transcriber])
+            try await analyzer.start(inputSequence: inputs)
+            self.analyzer = analyzer
+            resultsTask = Task {
+                do {
+                    for try await result in transcriber.results { handle(result) }
+                } catch {
+                    if state == .listening {
+                        stop()
+                        state = .failed("Listening stopped (\(error.localizedDescription)). Tap Listen to try again.")
+                    }
+                }
+            }
+            state = .listening
         } catch {
             stop()
-            state = .failed("The microphone couldn't start (\(error.localizedDescription)).")
-            return
+            state = .failed("Listening couldn't start (\(error.localizedDescription)).")
         }
-        let (stream, continuation) = AsyncStream.makeStream(of: RecognitionUpdate.self)
-        updates = continuation
-        updatesTask = Task {
-            for await update in stream { handle(update) }
-        }
-        beginRecognition()
-        state = .listening
     }
 
     func stop() {
-        task?.cancel()
-        task = nil
-        audioSink.replaceRequest(with: nil)
-        updates?.finish()
-        updates = nil
-        updatesTask?.cancel()
-        updatesTask = nil
         if audioEngine.isRunning { audioEngine.stop() }
         audioEngine.inputNode.removeTap(onBus: 0)
+        audioSink.finish()
+        resultsTask?.cancel()
+        resultsTask = nil
+        if let analyzer {
+            Task { await analyzer.cancelAndFinishNow() }
+        }
+        analyzer = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         if isOn { state = .off }
     }
 
-    /// Starts a new transcript. Apple limits each one to about a minute, so this runs again
-    /// whenever the previous one ends while the app is still listening.
-    private func beginRecognition() {
-        guard let recognizer else { return }
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = true
-        request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
-        request.contextualStrings = hints
-        audioSink.replaceRequest(with: request)
-        matcher.reset()
-        guard let updates else { return }
-        task = recognizer.recognitionTask(with: request, resultHandler: Self.resultHandler(sendingTo: updates))
-    }
-
-    /// The result callback, which speech recognition calls on a background thread. It only
-    /// passes plain values on to the main thread through the stream.
-    private nonisolated static func resultHandler(
-        sendingTo updates: AsyncStream<RecognitionUpdate>.Continuation
-    ) -> (SFSpeechRecognitionResult?, (any Error)?) -> Void {
-        { result, error in
-            updates.yield(
-                RecognitionUpdate(
-                    guesses: result?.transcriptions.map(\.formattedString) ?? [],
-                    isFinal: result?.isFinal ?? false, failed: error != nil))
-        }
-    }
-
-    private func handle(_ update: RecognitionUpdate) {
+    private func handle(_ result: SpeechTranscriber.Result) {
         guard state == .listening else { return }
-        if let best = update.guesses.first, !best.isEmpty { lastHeard = best }
-        if let command = matcher.newCommand(inAnyOf: update.guesses) {
+        let text = String(result.text.characters).trimmingCharacters(in: .whitespaces)
+        if !text.isEmpty { lastHeard = text }
+        guard let phraseStart = result.text.runs.compactMap(\.audioTimeRange).first?.start.seconds else { return }
+        for command in spotter.newCommands(in: text, phraseStart: phraseStart) {
             onCommand(command)
         }
-        failuresInARow = update.failed && update.guesses.isEmpty ? failuresInARow + 1 : 0
-        if failuresInARow >= 5 {
-            stop()
-            state = .failed("Speech recognition keeps stopping. Tap Listen to try again.")
-        } else if update.isFinal || update.failed {
-            beginRecognition()
-        }
-    }
-
-    private static func hasPermissions() async -> Bool {
-        let speech = await withCheckedContinuation { continuation in
-            SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
-        }
-        guard speech == .authorized else { return false }
-        return await AVAudioApplication.requestRecordPermission()
     }
 }
 
-/// Passes microphone audio to the current speech request. The microphone delivers audio on
-/// its own thread, so the request is guarded by a lock.
-nonisolated final class RecognitionAudioSink: @unchecked Sendable {
-    // Unchecked: `request` is only read or written while holding `lock`.
+/// Converts microphone audio to the format the speech model wants and passes it on. The
+/// microphone delivers audio on its own thread, so everything here is guarded by a lock.
+nonisolated final class AnalyzerAudioSink: @unchecked Sendable {
+    // Unchecked: every stored property is only read or written while holding `lock`.
     private let lock = NSLock()
-    private var request: SFSpeechAudioBufferRecognitionRequest?
+    private var converter: AVAudioConverter?
+    private var outputFormat: AVAudioFormat?
+    private var continuation: AsyncStream<AnalyzerInput>.Continuation?
 
-    /// Ends the old request's audio and sends future audio to `newRequest`.
-    func replaceRequest(with newRequest: SFSpeechAudioBufferRecognitionRequest?) {
+    func prepare(
+        from inputFormat: AVAudioFormat, to outputFormat: AVAudioFormat,
+        sendingTo continuation: AsyncStream<AnalyzerInput>.Continuation
+    ) throws {
+        let converter = inputFormat == outputFormat ? nil : AVAudioConverter(from: inputFormat, to: outputFormat)
+        if inputFormat != outputFormat && converter == nil { throw CocoaError(.featureUnsupported) }
         lock.withLock {
-            request?.endAudio()
-            request = newRequest
+            self.converter = converter
+            self.outputFormat = outputFormat
+            self.continuation = continuation
+        }
+    }
+
+    func finish() {
+        lock.withLock {
+            continuation?.finish()
+            continuation = nil
+            converter = nil
         }
     }
 
     /// The block the microphone calls with each piece of audio.
     func tapBlock() -> AVAudioNodeTapBlock {
         { [self] buffer, _ in
-            lock.withLock { request?.append(buffer) }
+            lock.withLock {
+                guard let continuation, let converted = convert(buffer) else { return }
+                continuation.yield(AnalyzerInput(buffer: converted))
+            }
         }
+    }
+
+    /// Must be called while holding `lock`.
+    private func convert(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard let converter, let outputFormat else { return buffer }
+        let ratio = outputFormat.sampleRate / buffer.format.sampleRate
+        let capacity = AVAudioFrameCount((Double(buffer.frameLength) * ratio).rounded(.up)) + 1
+        guard let converted = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity) else { return nil }
+        let input = OneShotBuffer(buffer)
+        var error: NSError?
+        converter.convert(to: converted, error: &error) { _, status in
+            input.next(status)
+        }
+        return error == nil ? converted : nil
+    }
+}
+
+/// Hands one buffer to an audio converter, then reports that no more data is ready.
+nonisolated private final class OneShotBuffer: @unchecked Sendable {
+    // Unchecked: used only inside one synchronous `convert` call on one thread.
+    private var buffer: AVAudioPCMBuffer?
+
+    init(_ buffer: AVAudioPCMBuffer) {
+        self.buffer = buffer
+    }
+
+    func next(_ status: UnsafeMutablePointer<AVAudioConverterInputStatus>) -> AVAudioBuffer? {
+        guard let buffer else {
+            status.pointee = .noDataNow
+            return nil
+        }
+        self.buffer = nil
+        status.pointee = .haveData
+        return buffer
     }
 }

@@ -1,76 +1,68 @@
-// VoiceCheck: transcribes the speech in a clip with Apple's on-device speech recognition and
-// runs the app's CommandMatcher over it, printing when each command is heard.
+// VoiceCheck: transcribes the speech in a clip with Apple's on-device speech model
+// (SpeechAnalyzer, the same one the app uses) and runs the app's CommandSpotter over it,
+// printing every command heard and when.
 //
-// Build (the Info.plist gives the tool permission text for speech recognition):
-//   swiftc -O Tools/VoiceCheck/main.swift pupjournal/pupjournal/CommandMatcher.swift -o build/VoiceCheck \
-//     -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Tools/VoiceCheck/Info.plist
-// Run: ./build/VoiceCheck [--server] TestClips/IMG_1813.mov
+// Build: swiftc -O Tools/VoiceCheck/main.swift pupjournal/pupjournal/CommandSpotter.swift -o build/VoiceCheck
+// Run:   ./build/VoiceCheck TestClips/side/IMG_2003.MOV [--all]   (--all also prints every phrase heard)
 
+import AVFoundation
 import Foundation
 import Speech
 
-// Pass --server to compare with Apple's server recognition (sends the audio to Apple).
-let useServer = CommandLine.arguments.contains("--server")
-let clipPaths = CommandLine.arguments.dropFirst().filter { $0 != "--server" }
-guard clipPaths.count == 1, let clipPath = clipPaths.first else {
-    print("Usage: VoiceCheck [--server] <clip>")
+let arguments = CommandLine.arguments.dropFirst()
+let showEverything = arguments.contains("--all")
+guard let clipPath = arguments.first(where: { $0 != "--all" }) else {
+    print("Usage: VoiceCheck <clip> [--all]")
     exit(1)
 }
 
 // Cosmo's commands and the words Edward uses for them.
-let starterCommands = [
+let commands = [
     SpokenCommand(name: "Sit", words: ["sit"]),
     SpokenCommand(name: "Down", words: ["down", "lay", "lie down", "lay down"]),
+    SpokenCommand(name: "Stay", words: ["stay"]),
     SpokenCommand(name: "Shake", words: ["shake", "paw"]),
     SpokenCommand(name: "Come", words: ["come", "come here", "here"]),
     SpokenCommand(name: "Crate", words: ["crate"]),
+    SpokenCommand(name: "Drop", words: ["drop", "drop it"]),
 ]
 
-let status = await withCheckedContinuation { continuation in
-    SFSpeechRecognizer.requestAuthorization { continuation.resume(returning: $0) }
-}
-guard status == .authorized else {
-    print("Speech recognition isn't allowed (status \(status.rawValue)). Allow it in System Settings → Privacy & Security → Speech Recognition.")
-    exit(1)
-}
-guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")), recognizer.isAvailable else {
-    print("Speech recognition isn't available on this Mac.")
-    exit(1)
+func timeText(_ seconds: Double) -> String {
+    String(format: "%d:%04.1f", Int(seconds) / 60, seconds.truncatingRemainder(dividingBy: 60))
 }
 
-let request = SFSpeechURLRecognitionRequest(url: URL(fileURLWithPath: clipPath))
-request.requiresOnDeviceRecognition = !useServer && recognizer.supportsOnDeviceRecognition
-request.contextualStrings = starterCommands.flatMap(\.words) + ["Cosmo"]
-request.shouldReportPartialResults = false
+// The speech model reads audio files, so take the clip's sound track out first.
+let audioURL = URL.temporaryDirectory.appending(path: "voicecheck-\(UUID().uuidString).m4a")
+defer { try? FileManager.default.removeItem(at: audioURL) }
+guard let export = AVAssetExportSession(asset: AVURLAsset(url: URL(fileURLWithPath: clipPath)), presetName: AVAssetExportPresetAppleM4A)
+else {
+    print("Couldn't read the sound in \(clipPath).")
+    exit(1)
+}
+try await export.export(to: audioURL, as: .m4a)
 
-let result: SFSpeechRecognitionResult = try await withCheckedThrowingContinuation { continuation in
-    var finished = false
-    recognizer.recognitionTask(with: request) { result, error in
-        guard !finished else { return }
-        if let error {
-            finished = true
-            continuation.resume(throwing: error)
-        } else if let result, result.isFinal {
-            finished = true
-            continuation.resume(returning: result)
+// The same settings as the app, so quick first guesses are checked too.
+let transcriber = SpeechTranscriber(
+    locale: Locale(identifier: "en-US"), transcriptionOptions: [], reportingOptions: [.volatileResults, .fastResults],
+    attributeOptions: [.audioTimeRange])
+if let download = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+    print("Downloading the speech model…")
+    try await download.downloadAndInstall()
+}
+let analyzer = SpeechAnalyzer(modules: [transcriber])
+let printer = Task {
+    var spotter = CommandSpotter(commands: commands)
+    for try await result in transcriber.results {
+        let phrase = String(result.text.characters).trimmingCharacters(in: .whitespaces)
+        let phraseStart = result.text.runs.compactMap(\.audioTimeRange).first?.start.seconds ?? 0
+        let heard = spotter.newCommands(in: phrase, phraseStart: phraseStart)
+        let time = timeText(phraseStart)
+        if !heard.isEmpty {
+            print("\(time)  \(heard.joined(separator: ", ").padding(toLength: 14, withPad: " ", startingAt: 0))  “\(phrase)”")
+        } else if showEverything {
+            print("\(time)  \("".padding(toLength: 14, withPad: " ", startingAt: 0))  “\(phrase)”")
         }
     }
 }
-
-print("On-device: \(request.requiresOnDeviceRecognition)")
-for (rank, alternative) in result.transcriptions.enumerated() {
-    let timed = alternative.segments.map { String(format: "%@@%.1f", $0.substring, $0.timestamp) }
-    print("Guess \(rank + 1): \(timed.joined(separator: " "))")
-}
-print("Transcript: \(result.bestTranscription.formattedString)\n")
-var matcher = CommandMatcher(commands: starterCommands)
-var heardSoFar = ""
-for segment in result.bestTranscription.segments {
-    heardSoFar += " " + segment.substring
-    let time = String(format: "%5.2fs", segment.timestamp)
-    if let command = matcher.newCommand(in: heardSoFar) {
-        print("\(time)  \"\(segment.substring)\"  → heard \(command)")
-    } else {
-        print("\(time)  \"\(segment.substring)\"")
-    }
-}
+try await analyzer.start(inputAudioFile: AVAudioFile(forReading: audioURL), finishAfterFile: true)
+try await printer.value

@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreMotion
 import Observation
 import Vision
 
@@ -23,6 +24,13 @@ final class LiveCameraModel {
     private(set) var state: State = .starting
     private(set) var dogs: [DogPose] = []
     private(set) var frameSize = CGSize(width: 720, height: 1280)
+    /// The steady position of the main dog in view, or nil when it can't be read.
+    private(set) var posture: DogPosture?
+    /// How far the phone points below level, in degrees, or nil if the sensors aren't available.
+    private(set) var tiltDown: Double?
+    private let motion = CMMotionManager()
+    // The camera delivers about 15 analyzed frames a second, so this is also about half a second.
+    private var postureSmoother = PostureSmoother(window: 8, needed: 5)
 
     private let runner = CameraSessionRunner()
     private let frameQueue = DispatchQueue(label: "pupjournal.camera.frames")
@@ -43,6 +51,7 @@ final class LiveCameraModel {
         guard configureSession(sendingResultsTo: continuation) else { return }
 
         runner.start()
+        if motion.isDeviceMotionAvailable { motion.startDeviceMotionUpdates() }
         state = .running
         for await result in results {
             show(result)
@@ -52,7 +61,9 @@ final class LiveCameraModel {
 
     func stop() {
         runner.stop()
+        motion.stopDeviceMotionUpdates()
         dogs = []
+        posture = nil
     }
 
     private func hasCameraPermission() async -> Bool {
@@ -100,6 +111,12 @@ final class LiveCameraModel {
         case .success(let found):
             dogs = found
             frameSize = result.frameSize
+            tiltDown = motion.deviceMotion.map { CameraAngle.tiltDownDegrees(gravityZ: $0.gravity.z) }
+            // Read positions only when the phone is roughly level with the dog.
+            let angleIsUsable = tiltDown.map(CameraAngle.canReadPosture(tiltDown:)) ?? true
+            let mainDog = angleIsUsable ? found.max { $0.joints.count < $1.joints.count } : nil
+            let aspect = frameSize.height / max(frameSize.width, 1)
+            posture = postureSmoother.add(mainDog.flatMap { PostureReader.posture(of: $0, aspectRatio: aspect) })
         case .failure(let error):
             stop()
             state = .failed("Dog detection stopped working (\(error.localizedDescription)).")

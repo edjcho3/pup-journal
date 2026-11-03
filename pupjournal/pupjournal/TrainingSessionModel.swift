@@ -24,6 +24,11 @@ struct SessionSummary: Identifiable, Equatable {
 struct AwaitedCommand: Equatable {
     let commandName: String
     let heardAt: Date
+    /// The position the camera checks for this command (sitting for Sit), if any.
+    let expectedPosture: DogPosture?
+    /// True while the dog has been in that position since before the command, which doesn't
+    /// count as doing it. Becomes false once the dog is seen in another position.
+    var dogWasAlreadyInPosition: Bool
 }
 
 /// Times a training session, counts reps per command, and tracks the command the trainer
@@ -64,10 +69,21 @@ final class TrainingSessionModel {
     }
 
     /// Starts waiting for the dog to do a command the trainer just said. A new command
-    /// replaces the old one.
-    func heard(_ commandName: String) {
+    /// replaces the old one. `expectedPosture` is what the camera checks for this command,
+    /// and `currentPosture` what the camera sees right now.
+    func heard(_ commandName: String, expectedPosture: DogPosture? = nil, currentPosture: DogPosture? = nil) {
         start()
-        awaited = AwaitedCommand(commandName: commandName, heardAt: now())
+        awaited = AwaitedCommand(
+            commandName: commandName, heardAt: now(), expectedPosture: expectedPosture,
+            dogWasAlreadyInPosition: expectedPosture != nil && currentPosture == expectedPosture)
+    }
+
+    /// Tells the session the camera now sees the dog in `posture` (nil when it can't tell).
+    /// Once the dog leaves the position it was already in, the command can be done for real.
+    func dogPostureChanged(to posture: DogPosture?) {
+        guard let current = awaited, current.dogWasAlreadyInPosition, let posture, posture != current.expectedPosture
+        else { return }
+        awaited?.dogWasAlreadyInPosition = false
     }
 
     func cancelAwaited() {

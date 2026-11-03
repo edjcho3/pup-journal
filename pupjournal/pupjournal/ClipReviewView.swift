@@ -35,6 +35,8 @@ struct ClipReviewView: View {
     @State private var trackedDog: [TrackedDog]?
     @State private var isChoosingDog = false
     @State private var tapHint: String?
+    /// The steady posture in each frame, for the chosen dog (or the main dog until one is chosen).
+    @State private var postures: [DogPosture?] = []
 
     private var frameIndex: Int? { analysis.frameIndex(at: clock.seconds) }
 
@@ -45,6 +47,8 @@ struct ClipReviewView: View {
                 .overlay(alignment: .top) { banner }
                 .clipShape(.rect(cornerRadius: 12))
 
+            Text(postureText)
+                .font(.headline)
             Text(summary)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -60,6 +64,17 @@ struct ClipReviewView: View {
             player.pause()
             clock.stop()
         }
+        .task {
+            // Worked out once here (and again when a dog is chosen), not on every redraw.
+            postures = analysis.steadyPostures(of: analysis.mainDogs)
+        }
+    }
+
+    private var postureText: String {
+        guard let frameIndex, frameIndex < postures.count, let posture = postures[frameIndex] else {
+            return "Position: can't tell from this angle"
+        }
+        return "Position: \(posture.label)"
     }
 
     // MARK: - Skeleton
@@ -137,7 +152,9 @@ struct ClipReviewView: View {
                 : "Tap on one of the skeletons"
             return
         }
-        trackedDog = DogTracker.follow(dogIndex, from: frameIndex, in: analysis.frames)
+        let followed = DogTracker.follow(dogIndex, from: frameIndex, in: analysis.frames)
+        trackedDog = followed
+        postures = analysis.steadyPostures(of: followed.map(\.pose))
         isChoosingDog = false
         tapHint = nil
         player.play()

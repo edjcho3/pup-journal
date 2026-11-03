@@ -21,6 +21,10 @@ struct ListenButton: View {
 
             if let problem {
                 Text(problem).font(.caption).foregroundStyle(.red)
+            } else if listener.state == .downloadingModel {
+                Text("Getting the speech model ready (first time only)…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             } else if listener.isOn {
                 Text(listener.lastHeard.isEmpty ? "Say a command, like “sit”." : "Heard: “\(listener.lastHeard)”")
                     .font(.caption)
@@ -33,25 +37,37 @@ struct ListenButton: View {
 
     private var problem: String? {
         switch listener.state {
-        case .denied: "Pup Journal needs the microphone and speech recognition. Turn them on in Settings."
-        case .unavailable: "Speech recognition isn't available right now. Check your internet connection or try again later."
+        case .denied: "Pup Journal needs the microphone. Turn it on in Settings."
+        case .unavailable: "Speech recognition isn't available in your language on this iPhone."
         case .failed(let reason): reason
-        case .off, .starting, .listening: nil
+        case .off, .starting, .downloadingModel, .listening: nil
         }
     }
 }
 
 /// "Waiting for Sit… 8s" with a Cancel button, shown after a command is heard.
+/// If the dog was already in the command's position when it was said, it says so instead,
+/// since that doesn't count as doing the command.
 struct AwaitedCommandBanner: View {
     let session: TrainingSessionModel
+    let dogName: String
 
     var body: some View {
         if let awaited = session.awaited {
             HStack {
-                TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    let secondsLeft = Int((session.secondsLeftForAwaited ?? 0).rounded(.up))
-                    Label("Waiting for \(awaited.commandName)… \(secondsLeft)s", systemImage: "hourglass")
-                        .font(.headline)
+                if awaited.dogWasAlreadyInPosition, let posture = awaited.expectedPosture {
+                    let name = dogName.isEmpty ? "your dog" : dogName
+                    Label(
+                        "\(name.prefix(1).uppercased() + name.dropFirst()) is already \(posture.inSentence). Have \(name) stand up, then ask again.",
+                        systemImage: "info.circle"
+                    )
+                    .font(.subheadline.weight(.semibold))
+                } else {
+                    TimelineView(.periodic(from: .now, by: 1)) { _ in
+                        let secondsLeft = Int((session.secondsLeftForAwaited ?? 0).rounded(.up))
+                        Label("Waiting for \(awaited.commandName)… \(secondsLeft)s", systemImage: "hourglass")
+                            .font(.headline)
+                    }
                 }
                 Spacer()
                 Button("Cancel") { session.cancelAwaited() }

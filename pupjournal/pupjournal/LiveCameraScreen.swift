@@ -62,11 +62,11 @@ struct CameraTrainingView: View {
                 .overlay { SkeletonOverlay(dogs: camera.dogs, videoSize: camera.frameSize) }
                 .overlay { RepCountedCheck(repCount: session.reps.count) }
                 .overlay(alignment: .top) {
-                    AwaitedCommandBanner(session: session).padding(8)
+                    AwaitedCommandBanner(session: session, dogName: dogName).padding(8)
                 }
                 .overlay(alignment: .bottom) {
-                    Text(camera.dogs.isEmpty ? "Point the camera at your dog" : dogsInViewText)
-                        .font(.caption)
+                    Text(cameraStatusText)
+                        .font(.caption.weight(camera.posture == nil ? .regular : .semibold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
                         .background(.ultraThinMaterial, in: .capsule)
@@ -113,17 +113,23 @@ struct CameraTrainingView: View {
             try? await Task.sleep(for: .seconds(secondsLeft))
             session.expireAwaitedIfTimeIsUp()
         }
+        .onChange(of: camera.posture) { _, posture in session.dogPostureChanged(to: posture) }
         .onDisappear { listener.stop() }
     }
 
-    private var dogsInViewText: String {
-        camera.dogs.count == 1 ? "1 dog in view" : "\(camera.dogs.count) dogs in view"
+    private var cameraStatusText: String {
+        if camera.dogs.isEmpty { return "Point the camera at your dog" }
+        if let tilt = camera.tiltDown, !CameraAngle.canReadPosture(tiltDown: tilt) {
+            return "Phone tilted \(Int(tilt.rounded()))° down. Hold it level with your dog to see positions."
+        }
+        if let posture = camera.posture { return posture.label }
+        return "Can't tell your dog's position. Film from the side."
     }
 
     private func startListening() async {
-        let extraHints = dogName.isEmpty ? [] : [dogName]
-        await listener.start(commands: commands.map(\.spokenCommand), extraHints: extraHints) { commandName in
-            session.heard(commandName)
+        await listener.start(commands: commands.map(\.spokenCommand)) { commandName in
+            let expected = commands.first { $0.name == commandName }?.detectableAction.posture
+            session.heard(commandName, expectedPosture: expected, currentPosture: camera.posture)
         }
     }
 }

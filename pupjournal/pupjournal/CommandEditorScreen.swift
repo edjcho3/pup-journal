@@ -70,7 +70,21 @@ struct CommandEditorScreen: View {
 /// Edits one command's name, spoken words and what the camera checks for.
 struct CommandDetailForm: View {
     @Bindable var command: TrainingCommand
+    @Query private var allCommands: [TrainingCommand]
     @State private var wordsText = ""
+
+    private var otherCommands: [TrainingCommand] { allCommands.filter { $0 !== command } }
+
+    private var typedWords: [String] { TrainingCommand.spokenWords(from: wordsText) }
+
+    private var wordConflicts: [(word: String, usedBy: String)] {
+        TrainingCommand.conflicts(in: typedWords, with: otherCommands.map(\.spokenCommand))
+    }
+
+    private var nameIsTaken: Bool {
+        let name = command.name.trimmingCharacters(in: .whitespaces).lowercased()
+        return otherCommands.contains { $0.name.trimmingCharacters(in: .whitespaces).lowercased() == name }
+    }
 
     var body: some View {
         Form {
@@ -78,16 +92,25 @@ struct CommandDetailForm: View {
                 TextField("Command name", text: $command.name)
                 if command.name.trimmingCharacters(in: .whitespaces).isEmpty {
                     Text("Give this command a name.").font(.caption).foregroundStyle(.red)
+                } else if nameIsTaken {
+                    Label("Another command is already called “\(command.name)”. Use a different name so their reps don't get mixed up.", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
                 }
             }
             Section {
                 TextField("For example: sit, sitz", text: $wordsText)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
+                ForEach(wordConflicts, id: \.word) { conflict in
+                    Label("“\(conflict.word)” is already used by \(conflict.usedBy), so it won't be saved here.", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                }
             } header: {
                 Text("Words you say")
             } footer: {
-                Text("Separate different words with commas.")
+                Text("Separate different words with commas. Pup Journal also accepts “layout” for “lay” and “set” for “sit”, which the phone often writes by mistake.")
             }
             Section {
                 Picker("Camera checks for", selection: $command.detectableAction) {
@@ -100,9 +123,14 @@ struct CommandDetailForm: View {
         .navigationTitle(command.name.isEmpty ? "Command" : command.name)
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { wordsText = command.spokenWords.joined(separator: ", ") }
-        .onChange(of: wordsText) { _, text in command.spokenWords = TrainingCommand.spokenWords(from: text) }
+        .onChange(of: wordsText) {
+            // Keep only words no other command uses, so one spoken word never counts twice.
+            let conflicting = Set(wordConflicts.map(\.word))
+            command.spokenWords = typedWords.filter { !conflicting.contains($0) }
+        }
         .onDisappear {
             if command.name.trimmingCharacters(in: .whitespaces).isEmpty { command.name = "Untitled command" }
+            if nameIsTaken { command.name += " 2" }
         }
     }
 }
