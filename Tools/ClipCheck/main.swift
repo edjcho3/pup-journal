@@ -77,7 +77,7 @@ let heardTask = Task { () -> [HeardCommand] in
     for try await result in transcriber.results {
         guard let start = result.text.runs.compactMap(\.audioTimeRange).first?.start.seconds else { continue }
         let text = String(result.text.characters).trimmingCharacters(in: .whitespaces)
-        for name in spotter.newCommands(in: text, phraseStart: start) {
+        for name in spotter.newCommands(in: text, isFinal: result.isFinal) {
             heard.append(HeardCommand(name: name, phraseStart: start, fromQuickGuess: !result.isFinal, text: text))
         }
     }

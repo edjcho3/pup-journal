@@ -91,40 +91,67 @@ struct CommandSpotterTests {
         SpokenCommand(name: "Sit", words: ["sit"]),
         SpokenCommand(name: "Down", words: ["down", "lay", "lay down"]),
         SpokenCommand(name: "Come", words: ["come here"]),
+        SpokenCommand(name: "Shake", words: ["shake", "paw"]),
     ]
 
     @Test func hearsACommandInsideASentence() {
         var spotter = CommandSpotter(commands: commands)
-        #expect(spotter.newCommands(in: "Okay no Cosmo", phraseStart: 1) == [])
-        #expect(spotter.newCommands(in: "That's gonna sit.", phraseStart: 22.9) == ["Sit"])
+        #expect(spotter.newCommands(in: "Okay no Cosmo", isFinal: false) == [])
+        #expect(spotter.newCommands(in: "Okay no Cosmo, that's gonna sit", isFinal: false) == ["Sit"])
     }
 
     @Test func aQuickGuessAndItsFinalVersionCountOnce() {
-        // From IMG_1988: the quick guess "Cosmo" grows to "Cosmo sit" while it's being said,
-        // then the final "Cosmo sit." arrives with a slightly different start time.
         var spotter = CommandSpotter(commands: commands)
-        #expect(spotter.newCommands(in: "Cosmo", phraseStart: 4.92) == [])
-        #expect(spotter.newCommands(in: "Cosmo sit", phraseStart: 4.92) == ["Sit"])
-        #expect(spotter.newCommands(in: "Cosmo sit.", phraseStart: 5.01) == [])
+        #expect(spotter.newCommands(in: "Cosmo", isFinal: false) == [])
+        #expect(spotter.newCommands(in: "Cosmo sit", isFinal: false) == ["Sit"])
+        #expect(spotter.newCommands(in: "Cosmo sit.", isFinal: true) == [])
         // Said again later, it counts again.
-        #expect(spotter.newCommands(in: "Sit", phraseStart: 20) == ["Sit"])
+        #expect(spotter.newCommands(in: "Sit", isFinal: false) == ["Sit"])
+    }
+
+    @Test func everyRepeatOfACommandCounts() {
+        // Edward's voice memo: 7 shakes, the first misheard as "Shik" in the quick guess.
+        var spotter = CommandSpotter(commands: commands)
+        var heard: [String] = []
+        heard += spotter.newCommands(in: "Cosmo Shik, Cosmo shake", isFinal: false)
+        heard += spotter.newCommands(in: "Cosmo Shake, Cosmo Shake.", isFinal: true)
+        heard += spotter.newCommands(in: "Cosmo shake, Shake. Cosmo shake", isFinal: false)
+        heard += spotter.newCommands(in: "Cosmo shake, Shake. Cosmo shake, Cosmo shake, shake", isFinal: false)
+        heard += spotter.newCommands(in: "Cosmo Shake, Shake, Cosmo Shake, Cosmo Shake, Shake.", isFinal: true)
+        #expect(heard == Array(repeating: "Shake", count: 7))
+    }
+
+    @Test func aFinalVersionSplitInTwoDoesNotCountTwice() {
+        var spotter = CommandSpotter(commands: commands)
+        #expect(spotter.newCommands(in: "Okay Cosmo lay down come here", isFinal: false) == ["Down", "Come"])
+        #expect(spotter.newCommands(in: "Okay, Cosmo, lay down.", isFinal: true) == [])
+        #expect(spotter.newCommands(in: "Come here.", isFinal: true) == [])
+    }
+
+    @Test func aWordDroppedFromTheFinalVersionDoesNotHideTheNextCommand() {
+        // IMG_2003: the quick guess heard "I smell' sit" at 0:20.9, the final version dropped
+        // the sit, and the real "Sit" at 0:44 was then missed.
+        var spotter = CommandSpotter(commands: commands)
+        #expect(spotter.newCommands(in: "I smell' sit", isFinal: false) == ["Sit"])
+        #expect(spotter.newCommands(in: "I smell... That's what I said.", isFinal: true) == [])
+        #expect(spotter.newCommands(in: "Sit", isFinal: false) == ["Sit"])
     }
 
     @Test func matchesWholeWordsOnly() {
         var spotter = CommandSpotter(commands: commands)
-        #expect(spotter.newCommands(in: "go play outside", phraseStart: 0) == [])
+        #expect(spotter.newCommands(in: "go play outside", isFinal: false) == [])
     }
 
     @Test func understandsCommonMishearings() {
         // From IMG_2003: "lay" was written as "layout", and "sit" as "set".
         var spotter = CommandSpotter(commands: commands)
-        #expect(spotter.newCommands(in: "How's that layout?", phraseStart: 27) == ["Down"])
-        #expect(spotter.newCommands(in: "Okay how's my set?", phraseStart: 83) == ["Sit"])
+        #expect(spotter.newCommands(in: "How's that layout?", isFinal: true) == ["Down"])
+        #expect(spotter.newCommands(in: "Okay how's my set?", isFinal: true) == ["Sit"])
     }
 
-    @Test func twoCommandsInOnePhraseComeInTheOrderSaid() {
+    @Test func layDownIsOneCommandNotTwo() {
         var spotter = CommandSpotter(commands: commands)
-        #expect(spotter.newCommands(in: "Cosmo lay down, come here", phraseStart: 0) == ["Down", "Come"])
+        #expect(spotter.newCommands(in: "Cosmo lay down", isFinal: true) == ["Down"])
     }
 }
 
@@ -289,5 +316,20 @@ struct CameraAngleTests {
         #expect(CameraAngle.canReadPosture(tiltDown: 10))
         // Held up and looking down at the dog, like the handheld clips.
         #expect(!CameraAngle.canReadPosture(tiltDown: 55))
+    }
+}
+
+@MainActor
+struct HelpTests {
+    @Test func everyFeatureOnTheHomeScreenHasHelp() {
+        // A first-time user should be able to find the goal of every screen.
+        #expect(Set(HelpTopic.all.map(\.screen)) == Set(AppScreen.allCases))
+    }
+
+    @Test func everyHelpTopicSaysItsGoalAndHowToStart() {
+        for topic in HelpTopic.all {
+            #expect(!topic.goal.isEmpty)
+            #expect(!topic.steps.isEmpty)
+        }
     }
 }

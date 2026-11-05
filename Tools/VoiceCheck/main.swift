@@ -55,7 +55,7 @@ let printer = Task {
     for try await result in transcriber.results {
         let phrase = String(result.text.characters).trimmingCharacters(in: .whitespaces)
         let phraseStart = result.text.runs.compactMap(\.audioTimeRange).first?.start.seconds ?? 0
-        let heard = spotter.newCommands(in: phrase, phraseStart: phraseStart)
+        let heard = spotter.newCommands(in: phrase, isFinal: result.isFinal)
         let time = timeText(phraseStart)
         if !heard.isEmpty {
             print("\(time)  \(heard.joined(separator: ", ").padding(toLength: 14, withPad: " ", startingAt: 0))  “\(phrase)”")

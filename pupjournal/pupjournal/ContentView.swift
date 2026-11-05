@@ -2,7 +2,7 @@ import SwiftData
 import SwiftUI
 
 /// The places the home page leads to.
-enum AppScreen: Hashable {
+enum AppScreen: Hashable, CaseIterable {
     case trainingSessions
     case liveCamera
     case videoReview
@@ -32,6 +32,10 @@ struct ContentView: View {
 
 /// The first screen: what the app does, and the ways to use it.
 struct HomeView: View {
+    /// The help page opens by itself the first time the app is used.
+    @AppStorage("hasSeenHelp") private var hasSeenHelp = false
+    @State private var isShowingHelp = false
+
     var body: some View {
         VStack(spacing: 16) {
             Spacer()
@@ -57,6 +61,19 @@ struct HomeView: View {
         }
         .padding()
         .buttonStyle(.plain)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                // Icon and word together, so a first-time user knows what it is.
+                Button { isShowingHelp = true } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "questionmark.circle")
+                        Text("Help")
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $isShowingHelp) { hasSeenHelp = true } content: { HelpScreen() }
+        .onAppear { if !hasSeenHelp { isShowingHelp = true } }
     }
 }
 

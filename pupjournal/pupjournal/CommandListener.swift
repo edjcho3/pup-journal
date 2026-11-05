@@ -107,8 +107,7 @@ final class CommandListener {
         guard state == .listening else { return }
         let text = String(result.text.characters).trimmingCharacters(in: .whitespaces)
         if !text.isEmpty { lastHeard = text }
-        guard let phraseStart = result.text.runs.compactMap(\.audioTimeRange).first?.start.seconds else { return }
-        for command in spotter.newCommands(in: text, phraseStart: phraseStart) {
+        for command in spotter.newCommands(in: text, isFinal: result.isFinal) {
             onCommand(command)
         }
     }

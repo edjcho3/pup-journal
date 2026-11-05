@@ -1,0 +1,113 @@
+import SwiftUI
+
+/// One feature's help: what it is for and how to start it, so a first-time user knows the
+/// goal of each screen (from early users' feedback).
+struct HelpTopic: Identifiable {
+    let screen: AppScreen
+    let title: String
+    let systemImage: String
+    let goal: String
+    let steps: [String]
+    let tip: String
+
+    var id: AppScreen { screen }
+
+    /// In the order the home screen shows the features.
+    static let all: [HelpTopic] = [
+        HelpTopic(
+            screen: .liveCamera, title: "Open camera", systemImage: "camera",
+            goal: "Train your dog live. The app hears your commands, shows your dog's position, and counts reps.",
+            steps: [
+                "Prop your phone at your dog's height, about 1–2 metres to the side.",
+                "Tap Listen for my commands and say a command, like “Cosmo, sit”. “Waiting for Sit” appears for 10 seconds.",
+                "When your dog does it, tap + next to that command. Tapped by mistake? Tap −.",
+            ],
+            tip: "The label on the picture shows Standing, Sitting or Lying down. If the phone is tilted down, it asks you to hold it level. Use the list button at the top to set the words you say for each command."),
+        HelpTopic(
+            screen: .trainingSessions, title: "Training sessions", systemImage: "calendar",
+            goal: "Your training journal: see which days you trained and what your dog did each day.",
+            steps: [
+                "A green dot marks each day you trained.",
+                "Tap a day to see every command and how many reps.",
+                "Trained without the app? Tap Log training to add reps by hand, for today or any past day.",
+            ],
+            tip: "Reps you count in the camera are saved here automatically."),
+        HelpTopic(
+            screen: .videoReview, title: "Review a video", systemImage: "film",
+            goal: "Look back at a video of your dog and see what its body was doing.",
+            steps: [
+                "Tap Choose a video and pick one from your Photos.",
+                "Wait while the app finds your dog. Colored dots mark the ears, eyes, nose, legs and tail, and the position shows below.",
+                "Two dogs in the video? Tap Choose my dog, then tap yours to follow only that one.",
+            ],
+            tip: "Positions read best in videos filmed from the side, at your dog's height."),
+    ]
+}
+
+/// "How Pup Journal works": shown the first time the app opens, and from the Help button.
+struct HelpScreen: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    Text("Pup Journal helps you train your dog: it hears your commands, watches your dog's position, and keeps a journal of every rep.")
+                        .foregroundStyle(.secondary)
+                    ForEach(HelpTopic.all) { topic in
+                        HelpTopicSection(topic: topic)
+                    }
+                    Text("You can open this again any time with the Help button on the home screen.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                .padding()
+            }
+            .navigationTitle("How Pup Journal works")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+            .safeAreaInset(edge: .bottom) {
+                Button {
+                    dismiss()
+                } label: {
+                    Text("Got it").frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                .padding()
+                .background(.bar)
+            }
+        }
+    }
+}
+
+/// One feature's goal, steps and tip.
+struct HelpTopicSection: View {
+    let topic: HelpTopic
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(topic.title, systemImage: topic.systemImage)
+                .font(.title3.bold())
+                .foregroundStyle(.tint)
+            Text(topic.goal)
+            ForEach(Array(topic.steps.enumerated()), id: \.offset) { number, step in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("\(number + 1).").monospacedDigit().foregroundStyle(.secondary)
+                    Text(step)
+                }
+            }
+            Label(topic.tip, systemImage: "lightbulb")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.fill.tertiary, in: .rect(cornerRadius: 16))
+    }
+}
+
+#Preview {
+    HelpScreen()
+}
