@@ -1,35 +1,42 @@
-// ClipCheck: checks the app's voice and posture detection against what Edward says really
-// happened in IMG_2003 (his timeline: Cosmo sits at 0:25, lies down at 0:29, comes at about
-// 0:40, sits at 0:45, is asked to shake at about 0:49 but lies down instead, sits at 0:53, and
-// sits for "stay" at 1:26 until 1:36).
-// Prints PASS or FAIL for each check and exits with an error if any fail.
+// ClipCheck: checks the app's voice and posture detection on a clip against a timeline of what
+// really happened, written by Edward (see Tools/ClipCheck/timelines/). Prints PASS or FAIL for
+// each check and exits with an error if any fail.
+//
+// Timeline lines:  position <from-seconds> <to-seconds> <standing|sitting|lyingDown>
+//                  said <Command> <from-seconds> <to-seconds>
 //
 // Build: swiftc -O Tools/ClipCheck/main.swift pupjournal/pupjournal/{DogPose,DogPoseDetector,CoatColor,ClipAnalyzer,DogPosture,CommandSpotter}.swift -o build/ClipCheck
-// Run:   ./build/ClipCheck TestClips/side/IMG_2003.MOV
+// Run:   ./build/ClipCheck TestClips/side/IMG_2003.MOV Tools/ClipCheck/timelines/IMG_2003.txt
 
 import AVFoundation
 import Foundation
 import Speech
 
-guard let clipPath = CommandLine.arguments.dropFirst().first else {
-    print("Usage: ClipCheck <IMG_2003 clip>")
+let arguments = Array(CommandLine.arguments.dropFirst())
+guard arguments.count == 2 else {
+    print("Usage: ClipCheck <clip> <timeline>")
     exit(1)
 }
+let clipPath = arguments[0]
 
 // MARK: - What really happened (Edward's timeline)
 
-/// Seconds during which Cosmo was clearly in a position. (Standing at 1:24–1:25 is read from the
-/// measurements, not from Edward's timeline.)
-let positionTruth: [(from: Double, to: Double, posture: DogPosture)] = [
-    (25, 28.5, .sitting), (29.5, 37.5, .lyingDown), (45.5, 48, .sitting),
-    (50, 51, .lyingDown), (84, 85, .standing), (87, 95, .sitting),
-]
-
-/// Commands Edward said, with the seconds in which the app should have heard each one.
-let spokenTruth: [(command: String, from: Double, to: Double)] = [
-    ("Sit", 19, 26), ("Down", 25, 30), ("Come", 37, 42), ("Sit", 42, 46),
-    ("Shake", 46, 50), ("Sit", 50, 54), ("Sit", 82, 87),
-]
+var positionTruth: [(from: Double, to: Double, posture: DogPosture)] = []
+var spokenTruth: [(command: String, from: Double, to: Double)] = []
+for line in try String(contentsOfFile: arguments[1], encoding: .utf8).split(separator: "\n") {
+    let parts = line.split(separator: " ").map(String.init)
+    guard let kind = parts.first, !kind.hasPrefix("#") else { continue }
+    if kind == "position", parts.count == 4, let from = Double(parts[1]), let to = Double(parts[2]),
+        let posture = DogPosture(rawValue: parts[3])
+    {
+        positionTruth.append((from, to, posture))
+    } else if kind == "said", parts.count == 4, let from = Double(parts[2]), let to = Double(parts[3]) {
+        spokenTruth.append((parts[1], from, to))
+    } else {
+        print("Can't read timeline line: \(line)")
+        exit(1)
+    }
+}
 
 let commands = [
     SpokenCommand(name: "Sit", words: ["sit"]),
@@ -37,6 +44,8 @@ let commands = [
     SpokenCommand(name: "Stay", words: ["stay"]),
     SpokenCommand(name: "Shake", words: ["shake", "paw"]),
     SpokenCommand(name: "Come", words: ["come", "come here", "here"]),
+    SpokenCommand(name: "Crate", words: ["crate"]),
+    SpokenCommand(name: "Drop", words: ["drop", "drop it"]),
 ]
 let secondsToDoCommand = 10.0  // the app waits this long after a command
 

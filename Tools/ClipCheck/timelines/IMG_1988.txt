@@ -1,0 +1,15 @@
+# IMG_1988 (handheld, looking down). Edward's timeline, written 2026-11-10 before the check ran:
+# "at around 6~7 seconds, I commanded sit and cosmo sat, 10~11 seconds I commanded to lay down
+# and he followed the command, at around 17 seconds, I accidentally commanded "paw" instead of
+# "shake" but he still held out his front paws to my hands, at around 30~34 seconds, I commanded
+# him to "come here" and both times he touched his nose to my hands, at around 40~42 seconds, I
+# commanded him "crate" and he went into his crate."
+# Positions are graded only where his notes say them: sitting after "sit" until "lay",
+# lying after "lay" until "paw".
+position 7.5 9.5 sitting
+position 11.5 16 lyingDown
+said Sit 5 8
+said Down 8 12
+said Shake 15 19
+said Come 28 35
+said Crate 38 43
