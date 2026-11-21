@@ -29,6 +29,9 @@ struct AwaitedCommand: Equatable {
     /// True while the dog has been in that position since before the command, which doesn't
     /// count as doing it. Becomes false once the dog is seen in another position.
     var dogWasAlreadyInPosition: Bool
+    /// When the camera started seeing the dog in the expected position, if it still does.
+    /// The rep counts only after the position has held for `secondsToHold`.
+    var postureSeenSince: Date? = nil
 }
 
 /// Times a training session, counts reps per command, and tracks the command the trainer
@@ -37,10 +40,17 @@ struct AwaitedCommand: Equatable {
 final class TrainingSessionModel {
     /// How long the dog has to do a command after it is said.
     static let secondsToWait: TimeInterval = 10
+    /// How long the camera must see the dog in the position before it counts a rep, so a
+    /// flicker while the dog moves is not counted (seen in IMG_2003 at 0:24.5).
+    static let secondsToHold: TimeInterval = 1
+    /// A + tap this soon after the camera counted the same command is the same rep, not a new one.
+    static let secondsTapMeansSameRep: TimeInterval = 5
 
     private(set) var reps: [LoggedRep] = []
     private(set) var isRunning = false
     private(set) var awaited: AwaitedCommand?
+    /// The last rep the camera counted by itself, to tell a following + tap it is the same rep.
+    private var lastAutomaticRep: (commandName: String, at: Date)?
     private var timeBeforeLastStart: TimeInterval = 0
     private var lastStart: Date?
     private let now: () -> Date
@@ -80,10 +90,44 @@ final class TrainingSessionModel {
 
     /// Tells the session the camera now sees the dog in `posture` (nil when it can't tell).
     /// Once the dog leaves the position it was already in, the command can be done for real.
+    /// Seeing the expected position starts the hold timer; losing it stops the timer.
     func dogPostureChanged(to posture: DogPosture?) {
-        guard let current = awaited, current.dogWasAlreadyInPosition, let posture, posture != current.expectedPosture
-        else { return }
-        awaited?.dogWasAlreadyInPosition = false
+        guard let current = awaited else { return }
+        if current.dogWasAlreadyInPosition, let posture, posture != current.expectedPosture {
+            awaited?.dogWasAlreadyInPosition = false
+        }
+        guard awaited?.dogWasAlreadyInPosition == false, let expected = current.expectedPosture else { return }
+        if posture == expected {
+            if awaited?.postureSeenSince == nil { awaited?.postureSeenSince = now() }
+        } else {
+            awaited?.postureSeenSince = nil
+        }
+    }
+
+    /// Counts the awaited command by itself once the camera has seen the dog in the position
+    /// for a full `secondsToHold`. Returns the rep, or nil if nothing was counted. Call this
+    /// about `secondsToHold` after the position was first seen.
+    @discardableResult
+    func countIfHeld(currentPosture: DogPosture?) -> LoggedRep? {
+        guard let current = awaited, !current.dogWasAlreadyInPosition, let expected = current.expectedPosture,
+            currentPosture == expected, let since = current.postureSeenSince,
+            now().timeIntervalSince(since) >= Self.secondsToHold
+        else { return nil }
+        let rep = markRep(for: current.commandName, automatically: true)
+        lastAutomaticRep = (current.commandName, now())
+        return rep
+    }
+
+    /// Counts a rep from a + tap, unless the camera just counted that same command, in which
+    /// case the tap is the same rep and nothing is added. Returns nil when ignored.
+    @discardableResult
+    func markRepFromTap(for commandName: String) -> LoggedRep? {
+        if let last = lastAutomaticRep, last.commandName == commandName,
+            now().timeIntervalSince(last.at) < Self.secondsTapMeansSameRep
+        {
+            return nil
+        }
+        return markRep(for: commandName)
     }
 
     func cancelAwaited() {

@@ -181,15 +181,28 @@ struct BannerLabel: View {
 struct SkeletonOverlay: View {
     let dogs: [DogPose]
     let videoSize: CGSize
+    /// True when the picture fills the whole box and its edges are cropped off (the live
+    /// camera); false when the whole picture fits inside the box (clip review).
+    var pictureFillsBox = false
 
     var body: some View {
         Canvas { context, size in
-            let videoRect = AVMakeRect(aspectRatio: videoSize, insideRect: CGRect(origin: .zero, size: size))
+            let box = CGRect(origin: .zero, size: size)
+            let videoRect = pictureFillsBox ? Self.fillRect(for: videoSize, in: box) : AVMakeRect(aspectRatio: videoSize, insideRect: box)
             for dog in dogs {
                 draw(dog, in: videoRect, on: &context)
             }
         }
         .allowsHitTesting(false)  // let taps reach the player's controls
+    }
+
+    /// Where a picture of `videoSize` lands when scaled to cover all of `box`, centered, with
+    /// whatever sticks out past the box cropped off. Matches the camera's aspect-fill preview.
+    static func fillRect(for videoSize: CGSize, in box: CGRect) -> CGRect {
+        guard videoSize.width > 0, videoSize.height > 0 else { return box }
+        let scale = max(box.width / videoSize.width, box.height / videoSize.height)
+        let size = CGSize(width: videoSize.width * scale, height: videoSize.height * scale)
+        return CGRect(x: box.midX - size.width / 2, y: box.midY - size.height / 2, width: size.width, height: size.height)
     }
 
     private func draw(_ dog: DogPose, in videoRect: CGRect, on context: inout GraphicsContext) {

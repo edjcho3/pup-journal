@@ -54,15 +54,19 @@ struct CameraTrainingView: View {
     @State private var session = TrainingSessionModel()
     @State private var listener = CommandListener()
     @State private var isEditingCommands = false
+    @State private var notice: String?
     @Environment(\.modelContext) private var modelContext
 
     var body: some View {
         VStack(spacing: 10) {
             CameraPreview(session: camera.session)
-                .overlay { SkeletonOverlay(dogs: camera.dogs, videoSize: camera.frameSize) }
+                .overlay { SkeletonOverlay(dogs: camera.dogs, videoSize: camera.frameSize, pictureFillsBox: true) }
                 .overlay { RepCountedCheck(repCount: session.reps.count) }
                 .overlay(alignment: .top) {
                     AwaitedCommandBanner(session: session, dogName: dogName).padding(8)
+                }
+                .overlay(alignment: .center) {
+                    if let notice { BannerLabel(text: notice, systemImage: "checkmark.circle") }
                 }
                 .overlay(alignment: .bottom) {
                     Text(cameraStatusText)
@@ -72,14 +76,16 @@ struct CameraTrainingView: View {
                         .background(.ultraThinMaterial, in: .capsule)
                         .padding(8)
                 }
-                // Size the box to the picture, so there are no black bars and the rounded
-                // corners belong to the picture itself.
-                .aspectRatio(camera.frameSize.width / camera.frameSize.height, contentMode: .fit)
+                // The picture fills all the space above the command table, edge to edge, so it
+                // is as big as it can be. The top and bottom of what the camera sees are cropped.
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(.rect(cornerRadius: 24))
-                .frame(maxWidth: .infinity)
             CommandTable(commands: commands, session: session) { commandName in
-                let rep = session.markRep(for: commandName)
-                RepRecord.save(rep, on: .now, source: .tapped, in: modelContext)
+                if let rep = session.markRepFromTap(for: commandName) {
+                    RepRecord.save(rep, on: .now, source: .tapped, in: modelContext)
+                } else {
+                    showNotice("The camera already counted that \(commandName).")
+                }
             } onRemove: { commandName in
                 if let rep = session.removeLastRep(for: commandName) {
                     RepRecord.delete(repID: rep.id, in: modelContext)
@@ -114,7 +120,24 @@ struct CameraTrainingView: View {
             session.expireAwaitedIfTimeIsUp()
         }
         .onChange(of: camera.posture) { _, posture in session.dogPostureChanged(to: posture) }
+        .task(id: session.awaited?.postureSeenSince) {
+            // Once the dog has held the position for a full second, the camera counts the rep.
+            guard session.awaited?.postureSeenSince != nil else { return }
+            try? await Task.sleep(for: .seconds(TrainingSessionModel.secondsToHold))
+            if let rep = session.countIfHeld(currentPosture: camera.posture) {
+                RepRecord.save(rep, on: .now, source: .camera, in: modelContext)
+            }
+        }
         .onDisappear { listener.stop() }
+    }
+
+    /// Shows a short message on the camera picture, then removes it.
+    private func showNotice(_ message: String) {
+        notice = message
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if notice == message { notice = nil }
+        }
     }
 
     private var cameraStatusText: String {
@@ -134,7 +157,8 @@ struct CameraTrainingView: View {
     }
 }
 
-/// The camera picture, scaled to fit without cropping so skeletons line up with it.
+/// The camera picture, scaled to fill its box with the edges cropped off. `SkeletonOverlay`
+/// with `pictureFillsBox` lines the skeletons up with it.
 struct CameraPreview: UIViewRepresentable {
     let session: AVCaptureSession
 
@@ -148,7 +172,7 @@ struct CameraPreview: UIViewRepresentable {
         let view = PreviewView()
         view.backgroundColor = .black
         view.previewLayer.session = session
-        view.previewLayer.videoGravity = .resizeAspect
+        view.previewLayer.videoGravity = .resizeAspectFill
         if let connection = view.previewLayer.connection, connection.isVideoRotationAngleSupported(90) {
             connection.videoRotationAngle = 90
         }

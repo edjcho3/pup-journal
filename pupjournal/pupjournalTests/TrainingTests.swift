@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import SwiftData
 import Testing
@@ -319,6 +320,19 @@ struct CameraAngleTests {
     }
 }
 
+struct CameraFillTests {
+    @Test func tallPictureInAWiderBoxFillsTheWidthAndCropsTopAndBottom() {
+        // The live camera: a 9:16 picture in a box wider than 9:16.
+        let box = CGRect(x: 0, y: 0, width: 360, height: 400)
+        let picture = SkeletonOverlay.fillRect(for: CGSize(width: 720, height: 1280), in: box)
+        #expect(picture.width == 360)
+        #expect(picture.height == 640)
+        // Centered, so equal amounts are cropped off the top and bottom.
+        #expect(picture.minY == -120)
+        #expect(picture.midY == box.midY)
+    }
+}
+
 @MainActor
 struct HelpTests {
     @Test func everyFeatureOnTheHomeScreenHasHelp() {
@@ -331,5 +345,87 @@ struct HelpTests {
             #expect(!topic.goal.isEmpty)
             #expect(!topic.steps.isEmpty)
         }
+    }
+}
+
+struct AutomaticCountingTests {
+    let clock = TestClock()
+
+    private func makeSession() -> TrainingSessionModel {
+        TrainingSessionModel(now: { [clock] in clock.now })
+    }
+
+    @Test func theCameraCountsOnlyAfterThePositionHoldsAFullSecond() {
+        let session = makeSession()
+        session.heard("Sit", expectedPosture: .sitting, currentPosture: .standing)
+        session.dogPostureChanged(to: .sitting)
+        clock.advance(0.5)
+        #expect(session.countIfHeld(currentPosture: .sitting) == nil)
+        clock.advance(0.6)
+        let rep = session.countIfHeld(currentPosture: .sitting)
+        #expect(rep?.commandName == "Sit")
+        #expect(rep?.markedAutomatically == true)
+        #expect(session.awaited == nil)
+    }
+
+    @Test func aFlickerIsNotCounted() {
+        // IMG_2003 at 0:24.5: the label said "Lying down" for a moment while Cosmo sat.
+        let session = makeSession()
+        session.heard("Down", expectedPosture: .lyingDown, currentPosture: .standing)
+        session.dogPostureChanged(to: .lyingDown)
+        clock.advance(0.4)
+        session.dogPostureChanged(to: .sitting)
+        clock.advance(2)
+        #expect(session.countIfHeld(currentPosture: .sitting) == nil)
+        #expect(session.reps.isEmpty)
+    }
+
+    @Test func aDogAlreadyInPositionIsNeverCounted() {
+        let session = makeSession()
+        session.heard("Sit", expectedPosture: .sitting, currentPosture: .sitting)
+        clock.advance(5)
+        #expect(session.countIfHeld(currentPosture: .sitting) == nil)
+    }
+
+    @Test func aTapRightAfterTheCameraCountedIsTheSameRep() {
+        // Edward's check: Cosmo sits, the camera counts it, then he taps + as well.
+        let session = makeSession()
+        session.heard("Sit", expectedPosture: .sitting, currentPosture: .standing)
+        session.dogPostureChanged(to: .sitting)
+        clock.advance(1.1)
+        session.countIfHeld(currentPosture: .sitting)
+        clock.advance(1)
+        #expect(session.markRepFromTap(for: "Sit") == nil)
+        #expect(session.count(for: "Sit") == 1)
+    }
+
+    @Test func aTapForAnotherCommandOrMuchLaterStillCounts() {
+        let session = makeSession()
+        session.heard("Sit", expectedPosture: .sitting, currentPosture: .standing)
+        session.dogPostureChanged(to: .sitting)
+        clock.advance(1.1)
+        session.countIfHeld(currentPosture: .sitting)
+        #expect(session.markRepFromTap(for: "Shake") != nil)
+        clock.advance(6)
+        #expect(session.markRepFromTap(for: "Sit") != nil)
+        #expect(session.count(for: "Sit") == 2)
+    }
+
+    @Test func aTapBeforeTheCameraCountsEndsTheWaitSoNothingIsCountedTwice() {
+        let session = makeSession()
+        session.heard("Sit", expectedPosture: .sitting, currentPosture: .standing)
+        session.markRepFromTap(for: "Sit")
+        session.dogPostureChanged(to: .sitting)
+        clock.advance(2)
+        #expect(session.countIfHeld(currentPosture: .sitting) == nil)
+        #expect(session.count(for: "Sit") == 1)
+    }
+
+    @Test func commandsTheCameraCantCheckAreNeverCountedByIt() {
+        let session = makeSession()
+        session.heard("Shake", expectedPosture: nil, currentPosture: nil)
+        session.dogPostureChanged(to: .sitting)
+        clock.advance(5)
+        #expect(session.countIfHeld(currentPosture: .sitting) == nil)
     }
 }

@@ -5,7 +5,7 @@
 // Timeline lines:  position <from-seconds> <to-seconds> <standing|sitting|lyingDown>
 //                  said <Command> <from-seconds> <to-seconds>
 //
-// Build: swiftc -O Tools/ClipCheck/main.swift pupjournal/pupjournal/{DogPose,DogPoseDetector,CoatColor,ClipAnalyzer,DogPosture,CommandSpotter}.swift -o build/ClipCheck
+// Build: swiftc -O Tools/ClipCheck/main.swift pupjournal/pupjournal/{DogPose,DogPoseDetector,CoatColor,ClipAnalyzer,DogPosture,CommandSpotter,TrainingSessionModel}.swift -o build/ClipCheck
 // Run:   ./build/ClipCheck TestClips/side/IMG_2003.MOV Tools/ClipCheck/timelines/IMG_2003.txt
 
 import AVFoundation
@@ -154,6 +154,32 @@ for command in heard {
         seen != nil,
         "\(command.name) heard at \(clock(command.phraseStart)): "
             + (seen.map { "\(target.label) seen at \(clock($0.time))" } ?? "\(target.label) NOT seen in the next \(Int(secondsToDoCommand)) s"))
+}
+
+print("\n4. REPLAY (information only): what would the camera have counted by itself on this clip?")
+var replayTime = Date(timeIntervalSince1970: 0)
+let replay = TrainingSessionModel(now: { replayTime })
+let heardInOrder = heard.sorted { $0.phraseStart < $1.phraseStart }
+var nextHeard = 0
+var lastPosture: DogPosture?
+for frame in analysis.frames {
+    replayTime = Date(timeIntervalSince1970: frame.time)
+    while nextHeard < heardInOrder.count, heardInOrder[nextHeard].phraseStart <= frame.time {
+        let command = heardInOrder[nextHeard]
+        nextHeard += 1
+        replay.heard(command.name, expectedPosture: targets[command.name], currentPosture: posture(at: frame.time))
+        let note = targets[command.name] != nil && posture(at: frame.time) == targets[command.name] ? "  (already in position, so it can't count)" : ""
+        print("      \(clock(frame.time))  heard \(command.name)\(note)")
+    }
+    let current = posture(at: frame.time)
+    if current != lastPosture {
+        replay.dogPostureChanged(to: current)
+        lastPosture = current
+    }
+    replay.expireAwaitedIfTimeIsUp()
+    if let rep = replay.countIfHeld(currentPosture: current) {
+        print("      \(clock(frame.time))  COUNTED \(rep.commandName) by the camera")
+    }
 }
 
 print("\n\(failures == 0 ? "ALL CHECKS PASSED" : "\(failures) CHECK(S) FAILED")")
