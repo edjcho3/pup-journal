@@ -205,11 +205,24 @@ struct SkeletonOverlay: View {
         return CGRect(x: box.midX - size.width / 2, y: box.midY - size.height / 2, width: size.width, height: size.height)
     }
 
+    /// Where a point Vision found lands on screen once the picture is drawn in `videoRect`.
+    /// Vision puts (0, 0) at the bottom left; the screen puts it at the top left.
+    static func screenPoint(_ point: CGPoint, in videoRect: CGRect) -> CGPoint {
+        CGPoint(x: videoRect.minX + point.x * videoRect.width, y: videoRect.minY + (1 - point.y) * videoRect.height)
+    }
+
+    /// The share (0...1) of the points found on `dog` that land outside `box`, when a picture of
+    /// `videoSize` fills the box with its edges cropped. 0 when no points were found.
+    static func shareOffScreen(of dog: DogPose, videoSize: CGSize, box: CGRect) -> Double {
+        guard !dog.joints.isEmpty else { return 0 }
+        let videoRect = fillRect(for: videoSize, in: box)
+        let offScreen = dog.joints.values.count { !box.contains(screenPoint($0, in: videoRect)) }
+        return Double(offScreen) / Double(dog.joints.count)
+    }
+
     private func draw(_ dog: DogPose, in videoRect: CGRect, on context: inout GraphicsContext) {
-        // Vision puts (0, 0) at the bottom left; the screen puts it at the top left.
         func screenPoint(_ joint: DogJoint) -> CGPoint? {
-            guard let point = dog.joints[joint] else { return nil }
-            return CGPoint(x: videoRect.minX + point.x * videoRect.width, y: videoRect.minY + (1 - point.y) * videoRect.height)
+            dog.joints[joint].map { Self.screenPoint($0, in: videoRect) }
         }
         var lines = Path()
         for (from, to) in DogJoint.skeletonLines {

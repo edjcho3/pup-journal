@@ -55,7 +55,25 @@ struct CameraTrainingView: View {
     @State private var listener = CommandListener()
     @State private var isEditingCommands = false
     @State private var notice: String?
+    @State private var previewSize = CGSize.zero
+    @State private var isShowingOffScreenWarning = false
     @Environment(\.modelContext) private var modelContext
+
+    /// Warn once this share of the main dog's points is cropped off the picture (Edward's choice).
+    static let shareOffScreenForWarning = 0.5
+    /// How long the dog must stay mostly off (or back on) screen before the warning changes,
+    /// so it doesn't flicker as a paw crosses the edge.
+    static let secondsBeforeWarningChanges = 0.5
+
+    /// True while at least half of the main dog's points land outside the visible picture.
+    /// The camera still sees those points; they are only cropped from the screen.
+    private var isMainDogMostlyOffScreen: Bool {
+        guard let mainDog = camera.dogs.max(by: { $0.joints.count < $1.joints.count }), previewSize != .zero
+        else { return false }
+        let share = SkeletonOverlay.shareOffScreen(
+            of: mainDog, videoSize: camera.frameSize, box: CGRect(origin: .zero, size: previewSize))
+        return share >= Self.shareOffScreenForWarning
+    }
 
     var body: some View {
         VStack(spacing: 10) {
@@ -69,16 +87,24 @@ struct CameraTrainingView: View {
                     if let notice { BannerLabel(text: notice, systemImage: "checkmark.circle") }
                 }
                 .overlay(alignment: .bottom) {
-                    Text(cameraStatusText)
-                        .font(.caption.weight(camera.posture == nil ? .regular : .semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(.ultraThinMaterial, in: .capsule)
-                        .padding(8)
+                    VStack(spacing: 2) {
+                        Text(cameraStatusText)
+                            .font(.caption.weight(camera.posture == nil ? .regular : .semibold))
+                        if isShowingOffScreenWarning && !camera.dogs.isEmpty {
+                            Label("Dog not fully in the frame", systemImage: "exclamationmark.triangle.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.orange)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(.ultraThinMaterial, in: .rect(cornerRadius: 12))
+                    .padding(8)
                 }
                 // The picture fills all the space above the command table, edge to edge, so it
                 // is as big as it can be. The top and bottom of what the camera sees are cropped.
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { previewSize = $0 }
                 .clipShape(.rect(cornerRadius: 24))
             CommandTable(commands: commands, session: session) { commandName in
                 if let rep = session.markRepFromTap(for: commandName) {
@@ -120,6 +146,12 @@ struct CameraTrainingView: View {
             session.expireAwaitedIfTimeIsUp()
         }
         .onChange(of: camera.posture) { _, posture in session.dogPostureChanged(to: posture) }
+        .task(id: isMainDogMostlyOffScreen) {
+            // Each change restarts this wait, so the warning only changes once it has held.
+            let isMostlyOff = isMainDogMostlyOffScreen
+            try? await Task.sleep(for: .seconds(Self.secondsBeforeWarningChanges))
+            if !Task.isCancelled { isShowingOffScreenWarning = isMostlyOff }
+        }
         .task(id: session.awaited?.postureSeenSince) {
             // Once the dog has held the position for a full second, the camera counts the rep.
             guard session.awaited?.postureSeenSince != nil else { return }

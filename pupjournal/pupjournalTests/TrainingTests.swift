@@ -331,6 +331,40 @@ struct CameraFillTests {
         #expect(picture.minY == -120)
         #expect(picture.midY == box.midY)
     }
+
+    // A 9:16 picture in a 360 x 400 box shows only y from 0.1875 to 0.8125 (Vision's 0...1,
+    // bottom up); the rest is cropped off the top and bottom.
+    private let box = CGRect(x: 0, y: 0, width: 360, height: 400)
+    private let videoSize = CGSize(width: 720, height: 1280)
+
+    private func dog(heights: [Double]) -> DogPose {
+        let joints = Array(DogJoint.allCases.prefix(heights.count))
+        return DogPose(joints: Dictionary(uniqueKeysWithValues: zip(joints, heights.map { CGPoint(x: 0.5, y: $0) })))
+    }
+
+    @Test func aDogInTheMiddleIsFullyOnScreen() {
+        let share = SkeletonOverlay.shareOffScreen(of: dog(heights: [0.4, 0.5, 0.6]), videoSize: videoSize, box: box)
+        #expect(share == 0)
+    }
+
+    @Test func aDogHangingOffTheBottomCountsTheHiddenPoints() {
+        // Two of four points are below the visible part: exactly half, which shows the warning.
+        let share = SkeletonOverlay.shareOffScreen(
+            of: dog(heights: [0.5, 0.6, 0.1, 0.05]), videoSize: videoSize, box: box)
+        #expect(share == 0.5)
+        #expect(share >= CameraTrainingView.shareOffScreenForWarning)
+    }
+
+    @Test func oneStrayPointOffTheTopIsNotEnoughForTheWarning() {
+        let share = SkeletonOverlay.shareOffScreen(
+            of: dog(heights: [0.4, 0.5, 0.6, 0.9]), videoSize: videoSize, box: box)
+        #expect(share == 0.25)
+        #expect(share < CameraTrainingView.shareOffScreenForWarning)
+    }
+
+    @Test func aDogWithNoPointsIsNotOffScreen() {
+        #expect(SkeletonOverlay.shareOffScreen(of: DogPose(joints: [:]), videoSize: videoSize, box: box) == 0)
+    }
 }
 
 @MainActor
