@@ -1,0 +1,8 @@
+# IMG_1988 (Cosmo, handheld, looking down). Edward's labels, 2026-11-26: sitting at 7 s,
+# lying at 11 s, sitting 18-30 s (head down licking the floor; only his rear on the ground),
+# standing and walking from 32 s. The crate at 43 s is left out: Edward remembers he sat, but
+# the video doesn't show it clearly. Ranges keep clear of the moments he changes position.
+position 6.5 9.5 sitting
+position 11 13 lyingDown
+position 18 30 sitting
+position 32 40 standing

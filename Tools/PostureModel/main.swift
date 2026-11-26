@@ -1,0 +1,198 @@
+// PostureModel: trains an image classifier that tells Cosmo's position (sitting, lying down,
+// standing) from a picture of him, then tests it on clips it never trained on and reports how
+// many frames it got right. Edward's finish line: 8 to 9 frames in 10 on a held-out clip.
+//
+// Labels use the same "position" lines as ClipCheck timelines (other lines are ignored):
+//     position <from-seconds> <to-seconds> <standing|sitting|lyingDown>
+//
+// Build: swiftc -O Tools/PostureModel/main.swift -o build/PostureModel
+// Run:   ./build/PostureModel --train TestClips/side/IMG_2003.MOV Tools/ClipCheck/timelines/IMG_2003.txt \
+//            --test TestClips/training/IMG_1988.MOV Tools/PostureModel/labels/IMG_1988.txt
+//
+// Every labeled frame (one each `secondsBetweenFrames`) is searched for a dog with Vision, cut
+// out around the dog, and saved under build/posture-model/<train|test>/<position>/, so the
+// pictures the model learns from can be looked at. The trained model is saved as
+// build/posture-model/CosmoPosture.mlmodel.
+
+import AVFoundation
+import CreateML
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+import Vision
+
+let secondsBetweenFrames = 0.25
+let positions = ["sitting", "lyingDown", "standing"]
+let outputFolder = URL(fileURLWithPath: "build/posture-model")
+
+struct LabeledClip {
+    let video: URL
+    let ranges: [(from: Double, to: Double, position: String)]
+    var name: String { video.deletingPathExtension().lastPathComponent }
+}
+
+/// One saved picture of the dog, with the position Edward labeled for that moment.
+struct CroppedFrame {
+    let clip: String
+    let time: Double
+    let position: String
+    let file: URL
+}
+
+// MARK: - Reading the command line and the labels
+
+func readLabels(_ path: String) throws -> [(from: Double, to: Double, position: String)] {
+    try String(contentsOfFile: path, encoding: .utf8).split(separator: "\n").compactMap { line in
+        let parts = line.split(separator: " ").map(String.init)
+        guard parts.first == "position" else { return nil }
+        guard parts.count == 4, let from = Double(parts[1]), let to = Double(parts[2]), from < to,
+            positions.contains(parts[3])
+        else {
+            print("Can't read label line in \(path): \(line)")
+            exit(1)
+        }
+        return (from, to, parts[3])
+    }
+}
+
+var trainClips: [LabeledClip] = []
+var testClips: [LabeledClip] = []
+do {
+    var arguments = Array(CommandLine.arguments.dropFirst())
+    var addingToTest = false
+    while !arguments.isEmpty {
+        let first = arguments.removeFirst()
+        if first == "--train" { addingToTest = false; continue }
+        if first == "--test" { addingToTest = true; continue }
+        guard !arguments.isEmpty else { break }
+        let clip = LabeledClip(video: URL(fileURLWithPath: first), ranges: try readLabels(arguments.removeFirst()))
+        if addingToTest { testClips.append(clip) } else { trainClips.append(clip) }
+    }
+}
+guard !trainClips.isEmpty, !testClips.isEmpty else {
+    print("Usage: PostureModel --train <clip> <labels> [<clip> <labels> ...] --test <clip> <labels> [...]")
+    exit(1)
+}
+
+// MARK: - Cutting the dog out of each labeled frame
+
+/// The most confident dog Vision finds in the picture, as a box in the picture's pixels
+/// (origin top left), grown a little so paws and tail aren't cut off. Nil if no dog is found.
+func dogBox(in image: CGImage) throws -> CGRect? {
+    let request = VNRecognizeAnimalsRequest()
+    try VNImageRequestHandler(cgImage: image).perform([request])
+    let dogs = (request.results ?? []).filter { $0.labels.contains { $0.identifier == "Dog" } }
+    guard let best = dogs.max(by: { $0.confidence < $1.confidence }) else { return nil }
+    let width = Double(image.width), height = Double(image.height)
+    // Vision's box is 0...1 with the origin at the bottom left.
+    var box = CGRect(
+        x: best.boundingBox.minX * width, y: (1 - best.boundingBox.maxY) * height,
+        width: best.boundingBox.width * width, height: best.boundingBox.height * height)
+    box = box.insetBy(dx: -box.width * 0.15, dy: -box.height * 0.15)
+    return box.intersection(CGRect(x: 0, y: 0, width: width, height: height)).integral
+}
+
+func saveJPEG(_ image: CGImage, to file: URL) throws {
+    guard let destination = CGImageDestinationCreateWithURL(file as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+    else { throw CocoaError(.fileWriteUnknown) }
+    CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+    guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
+}
+
+/// Saves a cut-out of the dog for every labeled frame of the clips under `folder`, one
+/// subfolder per position. Returns the frames saved and how many had no dog found.
+func cropFrames(of clips: [LabeledClip], into folder: URL) async throws -> (frames: [CroppedFrame], noDog: Int) {
+    try? FileManager.default.removeItem(at: folder)
+    for position in positions {
+        try FileManager.default.createDirectory(
+            at: folder.appendingPathComponent(position), withIntermediateDirectories: true)
+    }
+    var frames: [CroppedFrame] = []
+    var noDog = 0
+    for clip in clips {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: clip.video))
+        generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        for range in clip.ranges {
+            for time in stride(from: range.from, through: range.to, by: secondsBetweenFrames) {
+                let (image, _) = try await generator.image(at: CMTime(seconds: time, preferredTimescale: 600))
+                guard let box = try dogBox(in: image), let dog = image.cropping(to: box) else {
+                    noDog += 1
+                    continue
+                }
+                let file = folder.appendingPathComponent(range.position)
+                    .appendingPathComponent(String(format: "%@_%06.2f.jpg", clip.name, time))
+                try saveJPEG(dog, to: file)
+                frames.append(CroppedFrame(clip: clip.name, time: time, position: range.position, file: file))
+            }
+        }
+    }
+    return (frames, noDog)
+}
+
+func describe(_ frames: [CroppedFrame]) -> String {
+    positions.map { position in "\(frames.count { $0.position == position }) \(position)" }.joined(separator: ", ")
+}
+
+print("1. CUTTING COSMO OUT OF EACH LABELED FRAME (one every \(secondsBetweenFrames) s)")
+let training = try await cropFrames(of: trainClips, into: outputFolder.appendingPathComponent("train"))
+print("   Training: \(training.frames.count) pictures (\(describe(training.frames))); no dog found in \(training.noDog)")
+let testing = try await cropFrames(of: testClips, into: outputFolder.appendingPathComponent("test"))
+print("   Testing:  \(testing.frames.count) pictures (\(describe(testing.frames))); no dog found in \(testing.noDog)")
+
+let trainedPositions = positions.filter { position in training.frames.contains { $0.position == position } }
+guard trainedPositions.count >= 2 else {
+    print("Training needs pictures of at least two positions.")
+    exit(1)
+}
+// Create ML refuses empty label folders, so drop the positions with no training pictures.
+for position in positions where !trainedPositions.contains(position) {
+    try FileManager.default.removeItem(at: outputFolder.appendingPathComponent("train").appendingPathComponent(position))
+}
+
+// MARK: - Training
+
+print("\n2. TRAINING on \(trainClips.map(\.name).joined(separator: ", "))")
+// Mirrored and slightly zoomed copies stand in for some of the angles the clips don't show.
+let parameters = MLImageClassifier.ModelParameters(augmentation: [.flip, .crop])
+let classifier = try MLImageClassifier(
+    trainingData: .labeledDirectories(at: outputFolder.appendingPathComponent("train")), parameters: parameters)
+let trainingAccuracy = 1 - classifier.trainingMetrics.classificationError
+print(String(format: "   Right on its own training pictures: %.0f%% (not a fair test; see below)", trainingAccuracy * 100))
+let modelFile = outputFolder.appendingPathComponent("CosmoPosture.mlmodel")
+try classifier.write(to: modelFile)
+print("   Saved \(modelFile.path)")
+
+// MARK: - Testing on clips it never saw
+
+print("\n3. TESTING on \(testClips.map(\.name).joined(separator: ", ")) (never seen in training)")
+if positions.contains(where: { position in
+    !trainedPositions.contains(position) && testing.frames.contains { $0.position == position }
+}) {
+    print("   Note: the test has positions the model never trained on, so it can't get those right.")
+}
+var right = 0
+var mixUps: [String: Int] = [:]
+var wrongTimes: [String] = []
+for frame in testing.frames {
+    let guess = try classifier.prediction(from: frame.file)
+    if guess == frame.position {
+        right += 1
+    } else {
+        mixUps["\(frame.position) read as \(guess)", default: 0] += 1
+        wrongTimes.append(String(format: "%@ %.2fs", frame.clip, frame.time))
+    }
+}
+for position in positions {
+    let ofPosition = testing.frames.filter { $0.position == position }
+    guard !ofPosition.isEmpty else { continue }
+    let rightOfPosition = try ofPosition.count { try classifier.prediction(from: $0.file) == position }
+    print("   \(position): \(rightOfPosition) of \(ofPosition.count) right")
+}
+for (mixUp, count) in mixUps.sorted(by: { $0.value > $1.value }) { print("   \(count) × \(mixUp)") }
+if !wrongTimes.isEmpty { print("   Wrong at: \(wrongTimes.joined(separator: ", "))") }
+
+let share = testing.frames.isEmpty ? 0 : Double(right) / Double(testing.frames.count)
+print(String(format: "\nRESULT: %d of %d test frames right (%.1f in 10). Edward's target: 8 to 9 in 10.",
+    right, testing.frames.count, share * 10))
