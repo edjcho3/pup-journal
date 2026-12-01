@@ -57,6 +57,8 @@ func readLabels(_ path: String) throws -> [(from: Double, to: Double, position: 
 
 var trainClips: [LabeledClip] = []
 var testClips: [LabeledClip] = []
+/// Optional photos of other dogs to train on as well, in one subfolder per position.
+var otherDogPhotos: URL?
 do {
     var arguments = Array(CommandLine.arguments.dropFirst())
     var addingToTest = false
@@ -64,13 +66,17 @@ do {
         let first = arguments.removeFirst()
         if first == "--train" { addingToTest = false; continue }
         if first == "--test" { addingToTest = true; continue }
+        if first == "--photos", !arguments.isEmpty {
+            otherDogPhotos = URL(fileURLWithPath: arguments.removeFirst())
+            continue
+        }
         guard !arguments.isEmpty else { break }
         let clip = LabeledClip(video: URL(fileURLWithPath: first), ranges: try readLabels(arguments.removeFirst()))
         if addingToTest { testClips.append(clip) } else { trainClips.append(clip) }
     }
 }
 guard !trainClips.isEmpty, !testClips.isEmpty else {
-    print("Usage: PostureModel --train <clip> <labels> [<clip> <labels> ...] --test <clip> <labels> [...]")
+    print("Usage: PostureModel --train <clip> <labels> [...] --test <clip> <labels> [...] [--photos <folder>]")
     exit(1)
 }
 
@@ -179,6 +185,38 @@ func cropFrames(of clips: [LabeledClip], into folder: URL) async throws
     return (frames, noDog, unsure)
 }
 
+/// Cuts the dog out of every photo in `folder` (one subfolder per position), the same way as
+/// Cosmo's frames, taking the biggest dog when there are several. The cut-outs are kept in a
+/// "-crops" folder beside `folder` and reused on later runs, since there are thousands.
+func cropPhotos(in folder: URL) throws -> (frames: [CroppedFrame], noDog: Int) {
+    let cropsFolder = folder.deletingLastPathComponent().appendingPathComponent(folder.lastPathComponent + "-crops")
+    let fileManager = FileManager.default
+    var frames: [CroppedFrame] = []
+    var noDog = 0
+    for position in positions {
+        let photos = (try? fileManager.contentsOfDirectory(
+            at: folder.appendingPathComponent(position), includingPropertiesForKeys: nil)) ?? []
+        let positionCrops = cropsFolder.appendingPathComponent(position)
+        try fileManager.createDirectory(at: positionCrops, withIntermediateDirectories: true)
+        for photo in photos where photo.pathExtension.lowercased() == "jpg" {
+            let crop = positionCrops.appendingPathComponent(photo.lastPathComponent)
+            if !fileManager.fileExists(atPath: crop.path) {
+                guard let source = CGImageSourceCreateWithURL(photo as CFURL, nil),
+                    let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+                    let box = try dogBoxes(in: image).max(by: { $0.width * $0.height < $1.width * $1.height }),
+                    let dog = image.cropping(to: pixelBox(box, in: image))
+                else {
+                    noDog += 1
+                    continue
+                }
+                try saveJPEG(dog, to: crop)
+            }
+            frames.append(CroppedFrame(clip: "photo", time: 0, position: position, file: crop))
+        }
+    }
+    return (frames, noDog)
+}
+
 func describe(_ frames: [CroppedFrame]) -> String {
     positions.map { position in "\(frames.count { $0.position == position }) \(position)" }.joined(separator: ", ")
 }
@@ -194,7 +232,13 @@ print("   Testing:  \(testing.frames.count) pictures (\(describe(testing.frames)
 // Trains on exactly the pictures saved in this run, not whatever is in the folders: the
 // Desktop's iCloud sync can put back pictures from an earlier run (as "name 3.jpg") after the
 // folder is deleted, and those carried old labels into training.
-let trainingPictures = Dictionary(grouping: training.frames, by: \.position).mapValues { $0.map(\.file) }
+var trainingFrames = training.frames
+if let otherDogPhotos {
+    let photos = try cropPhotos(in: otherDogPhotos)
+    print("   Other dogs: \(photos.frames.count) photos (\(describe(photos.frames))); no dog found in \(photos.noDog)")
+    trainingFrames += photos.frames
+}
+let trainingPictures = Dictionary(grouping: trainingFrames, by: \.position).mapValues { $0.map(\.file) }
 let trainedPositions = positions.filter { trainingPictures[$0] != nil }
 guard trainedPositions.count >= 2 else {
     print("Training needs pictures of at least two positions.")
