@@ -1,0 +1,9 @@
+# IMG_2281 (Cosmo in his green sweater, living room, handheld; up to 3 dogs in view: a golden
+# retriever passes close to the lens at about 6-19 s, the Australian shepherd lies beside Cosmo
+# from about 13 s). Edward's labels, 2026-11-30: walking around with his head low sniffing,
+# except sitting and looking straight at the camera from 21.2 s (up again by about 24 s).
+# 6-20.5 s is left out: the retriever (close to the lens) or the Aussie fill the picture, and
+# their pictures were being saved as Cosmo standing.
+position 0 5.5 standing
+position 21.3 23.5 sitting
+position 24.5 27.4 standing

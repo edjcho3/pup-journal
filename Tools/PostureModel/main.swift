@@ -76,20 +76,57 @@ guard !trainClips.isEmpty, !testClips.isEmpty else {
 
 // MARK: - Cutting the dog out of each labeled frame
 
-/// The most confident dog Vision finds in the picture, as a box in the picture's pixels
-/// (origin top left), grown a little so paws and tail aren't cut off. Nil if no dog is found.
-func dogBox(in image: CGImage) throws -> CGRect? {
+/// Every dog Vision finds in the picture, as boxes 0...1 with the origin at the bottom left.
+func dogBoxes(in image: CGImage) throws -> [CGRect] {
     let request = VNRecognizeAnimalsRequest()
     try VNImageRequestHandler(cgImage: image).perform([request])
-    let dogs = (request.results ?? []).filter { $0.labels.contains { $0.identifier == "Dog" } }
-    guard let best = dogs.max(by: { $0.confidence < $1.confidence }) else { return nil }
+    return (request.results ?? []).filter { $0.labels.contains { $0.identifier == "Dog" } }.map(\.boundingBox)
+}
+
+/// How much two boxes overlap: 0 when apart, 1 when the same.
+func overlap(_ first: CGRect, _ second: CGRect) -> Double {
+    let shared = first.intersection(second)
+    guard !shared.isNull else { return 0 }
+    let sharedArea = shared.width * shared.height
+    return sharedArea / (first.width * first.height + second.width * second.height - sharedArea)
+}
+
+/// Follows Cosmo through a clip when other dogs are in view: each frame, the dog whose box
+/// overlaps where Cosmo just was. With no recent sighting it takes the dog nearest the middle of
+/// the picture, since Edward keeps Cosmo in the middle when filming him. If Cosmo vanishes while
+/// other dogs stay, it skips frames rather than risk teaching the model another dog's position.
+struct CosmoFollower {
+    /// How long a sighting counts as "where Cosmo just was".
+    static let secondsRemembered = 1.0
+    private var last: (box: CGRect, time: Double)?
+
+    enum Result { case cosmo(CGRect), noDog, unsure }
+
+    mutating func find(in boxes: [CGRect], at time: Double) -> Result {
+        guard !boxes.isEmpty else { return .noDog }
+        let recent = last.flatMap { time - $0.time <= Self.secondsRemembered ? $0.box : nil }
+        let chosen: CGRect?
+        if let recent {
+            let best = boxes.max { overlap($0, recent) < overlap($1, recent) }
+            chosen = best.flatMap { overlap($0, recent) >= 0.2 ? $0 : nil }
+        } else {
+            func distanceFromMiddle(_ box: CGRect) -> Double { hypot(box.midX - 0.5, box.midY - 0.5) }
+            chosen = boxes.min { distanceFromMiddle($0) < distanceFromMiddle($1) }
+        }
+        guard let chosen else { return .unsure }
+        last = (chosen, time)
+        return .cosmo(chosen)
+    }
+}
+
+/// A box from Vision (0...1, origin bottom left) in the picture's pixels (origin top left),
+/// grown a little so paws and tail aren't cut off.
+func pixelBox(_ box: CGRect, in image: CGImage) -> CGRect {
     let width = Double(image.width), height = Double(image.height)
-    // Vision's box is 0...1 with the origin at the bottom left.
-    var box = CGRect(
-        x: best.boundingBox.minX * width, y: (1 - best.boundingBox.maxY) * height,
-        width: best.boundingBox.width * width, height: best.boundingBox.height * height)
-    box = box.insetBy(dx: -box.width * 0.15, dy: -box.height * 0.15)
-    return box.intersection(CGRect(x: 0, y: 0, width: width, height: height)).integral
+    var pixels = CGRect(
+        x: box.minX * width, y: (1 - box.maxY) * height, width: box.width * width, height: box.height * height)
+    pixels = pixels.insetBy(dx: -pixels.width * 0.15, dy: -pixels.height * 0.15)
+    return pixels.intersection(CGRect(x: 0, y: 0, width: width, height: height)).integral
 }
 
 func saveJPEG(_ image: CGImage, to file: URL) throws {
@@ -100,8 +137,11 @@ func saveJPEG(_ image: CGImage, to file: URL) throws {
 }
 
 /// Saves a cut-out of the dog for every labeled frame of the clips under `folder`, one
-/// subfolder per position. Returns the frames saved and how many had no dog found.
-func cropFrames(of clips: [LabeledClip], into folder: URL) async throws -> (frames: [CroppedFrame], noDog: Int) {
+/// subfolder per position. Returns the frames saved, how many had no dog found, and how many
+/// were skipped because it wasn't clear which dog was Cosmo.
+func cropFrames(of clips: [LabeledClip], into folder: URL) async throws
+    -> (frames: [CroppedFrame], noDog: Int, unsure: Int)
+{
     try? FileManager.default.removeItem(at: folder)
     for position in positions {
         try FileManager.default.createDirectory(
@@ -109,15 +149,23 @@ func cropFrames(of clips: [LabeledClip], into folder: URL) async throws -> (fram
     }
     var frames: [CroppedFrame] = []
     var noDog = 0
+    var unsure = 0
     for clip in clips {
         let generator = AVAssetImageGenerator(asset: AVURLAsset(url: clip.video))
         generator.appliesPreferredTrackTransform = true
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
+        var follower = CosmoFollower()
         for range in clip.ranges {
             for time in stride(from: range.from, through: range.to, by: secondsBetweenFrames) {
                 let (image, _) = try await generator.image(at: CMTime(seconds: time, preferredTimescale: 600))
-                guard let box = try dogBox(in: image), let dog = image.cropping(to: box) else {
+                let box: CGRect
+                switch follower.find(in: try dogBoxes(in: image), at: time) {
+                case .cosmo(let found): box = found
+                case .noDog: noDog += 1; continue
+                case .unsure: unsure += 1; continue
+                }
+                guard let dog = image.cropping(to: pixelBox(box, in: image)) else {
                     noDog += 1
                     continue
                 }
@@ -128,7 +176,7 @@ func cropFrames(of clips: [LabeledClip], into folder: URL) async throws -> (fram
             }
         }
     }
-    return (frames, noDog)
+    return (frames, noDog, unsure)
 }
 
 func describe(_ frames: [CroppedFrame]) -> String {
@@ -137,9 +185,11 @@ func describe(_ frames: [CroppedFrame]) -> String {
 
 print("1. CUTTING COSMO OUT OF EACH LABELED FRAME (one every \(secondsBetweenFrames) s)")
 let training = try await cropFrames(of: trainClips, into: outputFolder.appendingPathComponent("train"))
-print("   Training: \(training.frames.count) pictures (\(describe(training.frames))); no dog found in \(training.noDog)")
+print("   Training: \(training.frames.count) pictures (\(describe(training.frames))); "
+    + "no dog found in \(training.noDog); not sure which dog was Cosmo in \(training.unsure)")
 let testing = try await cropFrames(of: testClips, into: outputFolder.appendingPathComponent("test"))
-print("   Testing:  \(testing.frames.count) pictures (\(describe(testing.frames))); no dog found in \(testing.noDog)")
+print("   Testing:  \(testing.frames.count) pictures (\(describe(testing.frames))); "
+    + "no dog found in \(testing.noDog); not sure which dog was Cosmo in \(testing.unsure)")
 
 let trainedPositions = positions.filter { position in training.frames.contains { $0.position == position } }
 guard trainedPositions.count >= 2 else {

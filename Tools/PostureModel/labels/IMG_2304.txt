@@ -1,0 +1,9 @@
+# IMG_2304 (Cosmo, bedroom, handheld from standing height, going around him). Edward's labels,
+# 2026-11-30: standing with his head low licking his green ball from the start; from 15.37 s
+# sitting; then lying down, still licking the ball, to the end. At 29-34 s, filmed from
+# straight above, he looks standing in the frames, but Edward was there: he was lying.
+# 7-11.5 s is left out: the camera is right in his face and blurred.
+position 0 6.5 standing
+position 12 15 standing
+position 15.5 18 sitting
+position 18.5 44 lyingDown
