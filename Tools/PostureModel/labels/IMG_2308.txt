@@ -1,0 +1,4 @@
+# IMG_2308 (Cosmo, living room, at his height). Edward's labels, 2026-12-01: standing, then
+# sitting at about 3 s, then up and jumping from about 4.5 s.
+position 0 2 standing
+position 2.8 4.2 sitting

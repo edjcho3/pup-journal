@@ -1,0 +1,5 @@
+# IMG_2306 (Cosmo, living room, handheld, going around him). Edward's labels, 2026-12-01:
+# sitting from about 1 s to the end. 24-28.5 s is left out: the camera is right on him and
+# blurred, with only part of him in the picture.
+position 2 23.5 sitting
+position 29 37.5 sitting

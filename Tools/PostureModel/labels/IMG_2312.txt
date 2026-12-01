@@ -1,0 +1,5 @@
+# IMG_2312 (Cosmo walking around the living room). Edward's labels, 2026-12-01: walking the
+# whole time, so standing. The first seconds (he is tiny, far down the hall) and the swing
+# past him at 7.5-9 s are left out.
+position 4 7.3 standing
+position 9 21.4 standing

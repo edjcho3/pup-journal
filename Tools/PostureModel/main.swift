@@ -191,14 +191,14 @@ let testing = try await cropFrames(of: testClips, into: outputFolder.appendingPa
 print("   Testing:  \(testing.frames.count) pictures (\(describe(testing.frames))); "
     + "no dog found in \(testing.noDog); not sure which dog was Cosmo in \(testing.unsure)")
 
-let trainedPositions = positions.filter { position in training.frames.contains { $0.position == position } }
+// Trains on exactly the pictures saved in this run, not whatever is in the folders: the
+// Desktop's iCloud sync can put back pictures from an earlier run (as "name 3.jpg") after the
+// folder is deleted, and those carried old labels into training.
+let trainingPictures = Dictionary(grouping: training.frames, by: \.position).mapValues { $0.map(\.file) }
+let trainedPositions = positions.filter { trainingPictures[$0] != nil }
 guard trainedPositions.count >= 2 else {
     print("Training needs pictures of at least two positions.")
     exit(1)
-}
-// Create ML refuses empty label folders, so drop the positions with no training pictures.
-for position in positions where !trainedPositions.contains(position) {
-    try FileManager.default.removeItem(at: outputFolder.appendingPathComponent("train").appendingPathComponent(position))
 }
 
 // MARK: - Training
@@ -206,8 +206,7 @@ for position in positions where !trainedPositions.contains(position) {
 print("\n2. TRAINING on \(trainClips.map(\.name).joined(separator: ", "))")
 // Mirrored and slightly zoomed copies stand in for some of the angles the clips don't show.
 let parameters = MLImageClassifier.ModelParameters(augmentation: [.flip, .crop])
-let classifier = try MLImageClassifier(
-    trainingData: .labeledDirectories(at: outputFolder.appendingPathComponent("train")), parameters: parameters)
+let classifier = try MLImageClassifier(trainingData: .filesByLabel(trainingPictures), parameters: parameters)
 let trainingAccuracy = 1 - classifier.trainingMetrics.classificationError
 print(String(format: "   Right on its own training pictures: %.0f%% (not a fair test; see below)", trainingAccuracy * 100))
 let modelFile = outputFolder.appendingPathComponent("CosmoPosture.mlmodel")

@@ -1,0 +1,4 @@
+# IMG_2307 (Cosmo, living room, filmed along both his sides). Edward's labels, 2026-12-01:
+# standing until about 20 s. After that he is very close to the lens and then jumps, so it is
+# left out.
+position 0.5 20 standing

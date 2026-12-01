@@ -1,0 +1,5 @@
+# IMG_2309 (Cosmo, living room, from above and then at his height). Edward's labels,
+# 2026-12-01: lying down the whole video until he sits at about 14 s. The last seconds are
+# blurred and left out.
+position 0.5 13.2 lyingDown
+position 14 14.8 sitting
