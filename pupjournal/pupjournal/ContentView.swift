@@ -55,7 +55,7 @@ struct HomeView: View {
                 HomeOption(title: "Training sessions", detail: "See and log each day's training", systemImage: "calendar")
             }
             NavigationLink(value: AppScreen.videoReview) {
-                HomeOption(title: "Review a video", detail: "Analyze a clip from your Photos", systemImage: "film")
+                HomeOption(title: "Review footage", detail: "Your recorded sessions and clips from Photos", systemImage: "film")
             }
             Spacer()
         }
@@ -104,5 +104,5 @@ struct HomeOption: View {
 
 #Preview {
     ContentView()
-        .modelContainer(for: [TrainingCommand.self, RepRecord.self], inMemory: true)
+        .modelContainer(for: [TrainingCommand.self, RepRecord.self, SessionRecording.self], inMemory: true)
 }

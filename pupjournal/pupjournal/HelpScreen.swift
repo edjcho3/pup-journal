@@ -21,6 +21,7 @@ struct HelpTopic: Identifiable {
                 "Prop your phone at your dog's height, about 1–2 metres to the side.",
                 "Tap Listen for my commands and say a command, like “Cosmo, sit”. “Waiting for Sit” appears for 10 seconds.",
                 "When your dog does it, tap + next to that command. Tapped by mistake? Tap −.",
+                "Tap Record to film the session. Tap Stop to save it to your Photos and the day's journal.",
             ],
             tip: "The label on the picture shows Standing, Sitting or Lying down. If the phone is tilted down, it asks you to hold it level. Use the list button at the top to set the words you say for each command."),
         HelpTopic(
@@ -28,15 +29,15 @@ struct HelpTopic: Identifiable {
             goal: "Your training journal: see which days you trained and what your dog did each day.",
             steps: [
                 "A green dot marks each day you trained.",
-                "Tap a day to see every command and how many reps.",
+                "Tap a day to see every command, how many reps, and any sessions you recorded.",
                 "Trained without the app? Tap Log training to add reps by hand, for today or any past day.",
             ],
             tip: "Reps you count in the camera are saved here automatically."),
         HelpTopic(
-            screen: .videoReview, title: "Review a video", systemImage: "film",
+            screen: .videoReview, title: "Review footage", systemImage: "film",
             goal: "Look back at a video of your dog and see what its body was doing.",
             steps: [
-                "Tap Choose a video and pick one from your Photos.",
+                "Tap a session you recorded in the camera, or tap Choose a video from Photos.",
                 "Wait while the app finds your dog. Colored dots mark the ears, eyes, nose, legs and tail, and the position shows below.",
                 "Two dogs in the video? Tap Choose my dog, then tap yours to follow only that one.",
             ],

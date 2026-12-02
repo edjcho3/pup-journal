@@ -7,6 +7,6 @@ struct PupJournalApp: App {
         WindowGroup {
             ContentView()
         }
-        .modelContainer(for: [TrainingCommand.self, RepRecord.self])
+        .modelContainer(for: [TrainingCommand.self, RepRecord.self, SessionRecording.self])
     }
 }

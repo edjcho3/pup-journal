@@ -328,6 +328,8 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				INFOPLIST_KEY_CFBundleDisplayName = "Pup Journal";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Pup Journal listens for your training commands, like \"sit\", so it can count reps for you.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Pup Journal saves the training sessions you record to your Photos.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Pup Journal keeps your recorded training sessions in Photos and opens them again to review.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Pup Journal turns what you say into text to recognize your training commands.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Pup Journal uses the camera to read your dog's body language live. Video stays on your phone.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;
@@ -372,6 +374,8 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				INFOPLIST_KEY_CFBundleDisplayName = "Pup Journal";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Pup Journal listens for your training commands, like \"sit\", so it can count reps for you.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Pup Journal saves the training sessions you record to your Photos.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Pup Journal keeps your recorded training sessions in Photos and opens them again to review.";
 				INFOPLIST_KEY_NSSpeechRecognitionUsageDescription = "Pup Journal turns what you say into text to recognize your training commands.";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Pup Journal uses the camera to read your dog's body language live. Video stays on your phone.";
 				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]" = YES;

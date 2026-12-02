@@ -54,9 +54,10 @@ struct CameraTrainingView: View {
     @State private var session = TrainingSessionModel()
     @State private var listener = CommandListener()
     @State private var isEditingCommands = false
-    @State private var notice: String?
+    @State private var notice: CameraNotice?
     @State private var previewSize = CGSize.zero
     @State private var isShowingOffScreenWarning = false
+    @State private var isSavingRecording = false
     @Environment(\.modelContext) private var modelContext
 
     /// Warn once this share of the main dog's points is cropped off the picture (Edward's choice).
@@ -84,7 +85,7 @@ struct CameraTrainingView: View {
                     AwaitedCommandBanner(session: session, dogName: dogName).padding(8)
                 }
                 .overlay(alignment: .center) {
-                    if let notice { BannerLabel(text: notice, systemImage: "checkmark.circle") }
+                    if let notice { BannerLabel(text: notice.text, systemImage: notice.systemImage) }
                 }
                 .overlay(alignment: .bottom) {
                     VStack(spacing: 2) {
@@ -106,6 +107,10 @@ struct CameraTrainingView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { previewSize = $0 }
                 .clipShape(.rect(cornerRadius: 24))
+                .overlay {
+                    // A red frame around the picture while recording.
+                    if camera.isRecording { RoundedRectangle(cornerRadius: 24).stroke(.red, lineWidth: 4) }
+                }
             CommandTable(commands: commands, session: session) { commandName in
                 if let rep = session.markRepFromTap(for: commandName) {
                     RepRecord.save(rep, on: .now, source: .tapped, in: modelContext)
@@ -118,11 +123,16 @@ struct CameraTrainingView: View {
                 }
             }
             .frame(height: 220)
-            ListenButton(listener: listener) {
-                Task { await startListening() }
-            } onStop: {
-                listener.stop()
-                session.cancelAwaited()
+            HStack(alignment: .top, spacing: 10) {
+                ListenButton(listener: listener) {
+                    Task { await startListening() }
+                } onStop: {
+                    listener.stop()
+                    session.cancelAwaited()
+                }
+                RecordButton(startedAt: camera.recordingStartedAt, isSaving: isSavingRecording) {
+                    Task { camera.isRecording ? await finishRecording() : await startRecording() }
+                }
             }
         }
         .padding()
@@ -160,15 +170,53 @@ struct CameraTrainingView: View {
                 RepRecord.save(rep, on: .now, source: .camera, in: modelContext)
             }
         }
-        .onDisappear { listener.stop() }
+        .onDisappear {
+            listener.stop()
+            // Leaving the camera ends the recording; save what was filmed.
+            if camera.isRecording { Task { await finishRecording() } }
+        }
+    }
+
+    /// Starts recording the session, once Photos access is allowed (recordings are kept there).
+    private func startRecording() async {
+        guard await RecordingLibrary.requestAccess() else {
+            showNotice(
+                "Pup Journal needs Photos access to save recordings. Turn it on in Settings.",
+                systemImage: "exclamationmark.triangle")
+            return
+        }
+        camera.startRecording()
+    }
+
+    /// Stops recording, moves the video into Photos, and adds it to today's journal.
+    private func finishRecording() async {
+        let startedAt = camera.recordingStartedAt ?? .now
+        isSavingRecording = true
+        defer { isSavingRecording = false }
+        guard let video = await camera.stopRecording() else {
+            showNotice("Nothing was recorded. Try again.", systemImage: "exclamationmark.triangle")
+            return
+        }
+        do {
+            let assetID = try await RecordingLibrary.save(video)
+            modelContext.insert(SessionRecording(date: startedAt, duration: video.duration, photosAssetID: assetID))
+            try? modelContext.save()
+            showNotice("Saved to Photos and today's journal.")
+        } catch {
+            try? FileManager.default.removeItem(at: video.url)
+            showNotice(
+                "Couldn't save the video to Photos (\(error.localizedDescription)).",
+                systemImage: "exclamationmark.triangle")
+        }
     }
 
     /// Shows a short message on the camera picture, then removes it.
-    private func showNotice(_ message: String) {
-        notice = message
+    private func showNotice(_ text: String, systemImage: String = "checkmark.circle") {
+        let shown = CameraNotice(text: text, systemImage: systemImage)
+        notice = shown
         Task {
-            try? await Task.sleep(for: .seconds(2))
-            if notice == message { notice = nil }
+            try? await Task.sleep(for: .seconds(3))
+            if notice == shown { notice = nil }
         }
     }
 
@@ -212,4 +260,41 @@ struct CameraPreview: UIViewRepresentable {
     }
 
     func updateUIView(_ view: PreviewView, context: Context) {}
+}
+
+/// A short message shown on the camera picture, with an icon saying whether it went well.
+struct CameraNotice: Equatable {
+    let text: String
+    let systemImage: String
+}
+
+/// Starts and stops recording the session; while recording it shows how long it has run.
+struct RecordButton: View {
+    /// When recording started, or nil when not recording.
+    let startedAt: Date?
+    let isSaving: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if isSaving {
+                    Label("Saving…", systemImage: "arrow.down.circle")
+                } else if let startedAt {
+                    TimelineView(.periodic(from: startedAt, by: 1)) { context in
+                        let elapsed = Duration.seconds(max(0, context.date.timeIntervalSince(startedAt)))
+                        Label("Stop \(elapsed.formatted(.time(pattern: .minuteSecond)))", systemImage: "stop.circle.fill")
+                            .monospacedDigit()
+                    }
+                } else {
+                    Label("Record", systemImage: "record.circle")
+                }
+            }
+            .frame(minWidth: 100, minHeight: 36)
+        }
+        .buttonStyle(.bordered)
+        .tint(.red)
+        .disabled(isSaving)
+        .accessibilityLabel(startedAt == nil ? "Record this session" : "Stop recording")
+    }
 }

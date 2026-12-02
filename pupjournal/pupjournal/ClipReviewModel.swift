@@ -20,6 +20,21 @@ nonisolated struct PickedMovie: Transferable {
     }
 }
 
+/// Where a video to review comes from.
+enum FootageSource {
+    /// Any video chosen from Photos.
+    case picked(PhotosPickerItem)
+    /// A session recorded in the camera, kept in Photos under this identifier.
+    case recording(assetID: String)
+
+    var title: String {
+        switch self {
+        case .picked: "Video from Photos"
+        case .recording: "Recorded session"
+        }
+    }
+}
+
 /// Loads a chosen video, analyzes it, and holds what the review screen shows.
 @Observable
 final class ClipReviewModel {
@@ -35,25 +50,37 @@ final class ClipReviewModel {
     private var loadTask: Task<Void, Never>?
     private var movieURL: URL?
 
-    func load(_ item: PhotosPickerItem) {
+    func load(_ source: FootageSource) {
         loadTask?.cancel()
         removeMovieFile()
         state = .importing
         loadTask = Task {
             do {
-                guard let movie = try await item.loadTransferable(type: PickedMovie.self) else {
-                    state = .failed("That video couldn't be opened. Try choosing another one.")
-                    return
+                let url: URL
+                switch source {
+                case .picked(let item):
+                    guard let movie = try await item.loadTransferable(type: PickedMovie.self) else {
+                        state = .failed("That video couldn't be opened. Try choosing another one.")
+                        return
+                    }
+                    url = movie.url
+                    movieURL = movie.url  // a copy made for the app, deleted when done
+                case .recording(let assetID):
+                    // Read in place from Photos: there is only one copy of a recording.
+                    guard let photosURL = await RecordingLibrary.videoURL(forAssetID: assetID) else {
+                        state = .failed("This recording is no longer in your Photos, so it can't be played.")
+                        return
+                    }
+                    url = photosURL
                 }
-                movieURL = movie.url
                 state = .analyzing(progress: 0)
-                let analysis = try await ClipAnalyzer.analyze(movie.url) { fraction in
+                let analysis = try await ClipAnalyzer.analyze(url) { fraction in
                     Task { @MainActor in self.updateProgress(fraction) }
                 }
                 if analysis.framesWithDog == 0 {
                     state = .failed("No dog was found in this video. Try a clip where your dog's whole body is visible.")
                 } else {
-                    state = .ready(analysis, AVPlayer(url: movie.url))
+                    state = .ready(analysis, AVPlayer(url: url))
                 }
             } catch is CancellationError {
                 // A newer video was chosen or the screen closed; nothing to show.

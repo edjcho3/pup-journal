@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreMotion
 import Observation
+import Synchronization
 import Vision
 
 /// What dog detection found in one camera frame.
@@ -32,11 +33,35 @@ final class LiveCameraModel {
     // The camera delivers about 15 analyzed frames a second, so this is also about half a second.
     private var postureSmoother = PostureSmoother(window: 8, needed: 5)
 
+    /// When the session being recorded started, or nil when not recording.
+    private(set) var recordingStartedAt: Date?
+    var isRecording: Bool { recordingStartedAt != nil }
+
     private let runner = CameraSessionRunner()
-    private let frameQueue = DispatchQueue(label: "pupjournal.camera.frames")
+    private let frameQueue: DispatchQueue
+    private let recorder: SessionRecorder
     private var frameProcessor: CameraFrameProcessor?
 
     var session: AVCaptureSession { runner.session }
+
+    init() {
+        frameQueue = DispatchQueue(label: "pupjournal.camera.frames")
+        recorder = SessionRecorder(queue: frameQueue)
+    }
+
+    /// Starts writing every camera frame to a new video.
+    func startRecording() {
+        guard !isRecording else { return }
+        recorder.start()
+        recordingStartedAt = .now
+    }
+
+    /// Stops recording and returns the finished video, or nil if nothing was recorded.
+    func stopRecording() async -> RecordedVideo? {
+        guard isRecording else { return nil }
+        recordingStartedAt = nil
+        return await recorder.stop()
+    }
 
     /// Starts the camera and keeps showing what it finds until the calling task is cancelled.
     func run() async {
@@ -85,7 +110,7 @@ final class LiveCameraModel {
         // Vision is slower than the camera; drop frames that arrive while one is being analyzed.
         output.alwaysDiscardsLateVideoFrames = true
         output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
-        let processor = CameraFrameProcessor(continuation: continuation)
+        let processor = CameraFrameProcessor(continuation: continuation, recorder: recorder)
         output.setSampleBufferDelegate(processor, queue: frameQueue)
         frameProcessor = processor
 
@@ -136,21 +161,39 @@ nonisolated final class CameraSessionRunner: @unchecked Sendable {
     func stop() { queue.async { self.session.stopRunning() } }
 }
 
-/// Receives camera frames on a background queue and runs dog detection on each one.
+/// Receives camera frames on a background queue: records every frame while a session is being
+/// recorded, and runs dog detection on as many as it can keep up with.
 nonisolated final class CameraFrameProcessor: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate, Sendable {
     private let continuation: AsyncStream<CameraFrameResult>.Continuation
+    private let recorder: SessionRecorder
+    // Dog detection is slower than the camera, so it runs on its own queue and frames that
+    // arrive while it is busy are only recorded, not analyzed. The recording stays smooth.
+    private let analysisQueue = DispatchQueue(label: "pupjournal.camera.analysis")
+    private let isAnalyzing = Mutex(false)
 
-    init(continuation: AsyncStream<CameraFrameResult>.Continuation) {
+    init(continuation: AsyncStream<CameraFrameResult>.Continuation, recorder: SessionRecorder) {
         self.continuation = continuation
+        self.recorder = recorder
     }
 
     func captureOutput(
         _ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection
     ) {
+        recorder.append(sampleBuffer)
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let size = CGSize(width: CVPixelBufferGetWidth(pixelBuffer), height: CVPixelBufferGetHeight(pixelBuffer))
-        let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up)
-        let dogs = Result { try DogPoseDetector.detectDogs(using: handler, pixels: nil) }
-        continuation.yield(CameraFrameResult(dogs: dogs, frameSize: size))
+        let startsAnalysis = isAnalyzing.withLock { busy in
+            if busy { return false }
+            busy = true
+            return true
+        }
+        guard startsAnalysis else { return }
+        nonisolated(unsafe) let frame = pixelBuffer  // read-only from here on; the camera won't reuse it while held
+        analysisQueue.async { [self] in
+            defer { isAnalyzing.withLock { $0 = false } }
+            let size = CGSize(width: CVPixelBufferGetWidth(frame), height: CVPixelBufferGetHeight(frame))
+            let handler = VNImageRequestHandler(cvPixelBuffer: frame, orientation: .up)
+            let dogs = Result { try DogPoseDetector.detectDogs(using: handler, pixels: nil) }
+            continuation.yield(CameraFrameResult(dogs: dogs, frameSize: size))
+        }
     }
 }

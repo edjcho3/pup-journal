@@ -12,13 +12,17 @@ struct LoggingDay: Identifiable, Hashable {
 /// the selected day. Any day up to today can be logged by hand.
 struct TrainingSessionsScreen: View {
     @Query(sort: \RepRecord.date) private var records: [RepRecord]
+    @Query(sort: \SessionRecording.date) private var recordings: [SessionRecording]
     @State private var selectedDay: DateComponents = TrainingHistory.dayKey(.now)
     @State private var loggingDay: LoggingDay?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                TrainingCalendar(trainedDays: TrainingHistory.trainedDays(in: records), selectedDay: $selectedDay)
+                TrainingCalendar(
+                    trainedDays: TrainingHistory.trainedDays(in: records)
+                        .union(TrainingHistory.recordedDays(in: recordings)),
+                    selectedDay: $selectedDay)
                     .frame(height: 400)
                 dayDetails
             }
@@ -31,9 +35,10 @@ struct TrainingSessionsScreen: View {
 
     private var dayDetails: some View {
         let counts = TrainingHistory.counts(on: selectedDay, in: records)
+        let dayRecordings = TrainingHistory.recordings(on: selectedDay, in: recordings)
         return VStack(alignment: .leading, spacing: 10) {
             Text(dayTitle).font(.title3.bold())
-            if counts.isEmpty {
+            if counts.isEmpty && dayRecordings.isEmpty {
                 Text("No training logged on this day.")
                     .foregroundStyle(.secondary)
             } else {
@@ -48,6 +53,24 @@ struct TrainingSessionsScreen: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                    Divider()
+                }
+            }
+            if !dayRecordings.isEmpty {
+                Text("Recordings").font(.headline).padding(.top, 6)
+                ForEach(dayRecordings) { recording in
+                    NavigationLink {
+                        FootageReviewScreen(source: .recording(assetID: recording.photosAssetID))
+                    } label: {
+                        HStack {
+                            RecordingRow(recording: recording)
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
                     Divider()
                 }
             }
