@@ -389,13 +389,13 @@ struct AutomaticCountingTests {
         TrainingSessionModel(now: { [clock] in clock.now })
     }
 
-    @Test func theCameraCountsOnlyAfterThePositionHoldsAFullSecond() {
+    @Test func theCameraCountsOnlyAfterThePositionHoldsHalfASecond() {
         let session = makeSession()
         session.heard("Sit", expectedPosture: .sitting, currentPosture: .standing)
         session.dogPostureChanged(to: .sitting)
-        clock.advance(0.5)
+        clock.advance(0.3)
         #expect(session.countIfHeld(currentPosture: .sitting) == nil)
-        clock.advance(0.6)
+        clock.advance(0.3)
         let rep = session.countIfHeld(currentPosture: .sitting)
         #expect(rep?.commandName == "Sit")
         #expect(rep?.markedAutomatically == true)

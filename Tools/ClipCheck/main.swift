@@ -135,7 +135,7 @@ for spoken in spokenTruth {
 report(foundCount == spokenTruth.count, "\(foundCount) of \(spokenTruth.count) spoken commands heard")
 print("      (\(quick) of \(foundCount) were heard from quick guesses)")
 
-print("\n3. DOG DOING THE COMMAND: after each Sit or Down the app heard, did the camera see Cosmo move into it and hold it for a second, within \(Int(secondsToDoCommand)) s?")
+print("\n3. DOG DOING THE COMMAND: after each Sit or Down the app heard, did the camera see Cosmo move into it and hold it for \(TrainingSessionModel.secondsToHold) s, within \(Int(secondsToDoCommand)) s?")
 let targets: [String: DogPosture] = ["Sit": .sitting, "Down": .lyingDown]
 for command in heard {
     guard let target = targets[command.name] else { continue }
@@ -145,10 +145,12 @@ for command in heard {
         report(false, "\(command.name) heard at \(clock(command.phraseStart)): Cosmo was already \(target.inSentence), so nothing can count")
         continue
     }
-    // The position must hold for a second, so a flicker while Cosmo moves doesn't count.
+    // The position must hold as long as the app needs, so a flicker while Cosmo moves doesn't count.
     let seen = analysis.frames.first { frame in
         frame.time > command.phraseStart && frame.time <= command.phraseStart + secondsToDoCommand
-            && stride(from: 0.0, through: 1.0, by: 0.1).allSatisfy { posture(at: frame.time + $0) == target }
+            && stride(from: 0.0, through: TrainingSessionModel.secondsToHold, by: 0.1).allSatisfy {
+                posture(at: frame.time + $0) == target
+            }
     }
     report(
         seen != nil,

@@ -163,7 +163,7 @@ struct CameraTrainingView: View {
             if !Task.isCancelled { isShowingOffScreenWarning = isMostlyOff }
         }
         .task(id: session.awaited?.postureSeenSince) {
-            // Once the dog has held the position for a full second, the camera counts the rep.
+            // Once the dog has held the position for `secondsToHold`, the camera counts the rep.
             guard session.awaited?.postureSeenSince != nil else { return }
             try? await Task.sleep(for: .seconds(TrainingSessionModel.secondsToHold))
             if let rep = session.countIfHeld(currentPosture: camera.posture) {

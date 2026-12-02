@@ -41,8 +41,10 @@ final class TrainingSessionModel {
     /// How long the dog has to do a command after it is said.
     static let secondsToWait: TimeInterval = 10
     /// How long the camera must see the dog in the position before it counts a rep, so a
-    /// flicker while the dog moves is not counted (seen in IMG_2003 at 0:24.5).
-    static let secondsToHold: TimeInterval = 1
+    /// flicker while the dog moves is not counted (seen in IMG_2003 at 0:24.5). Half a second
+    /// since 2026-12-02: replaying Edward's clips, it counted 9 real reps where a full second
+    /// counted 5, each half a second sooner, with no extra wrong ones.
+    static let secondsToHold: TimeInterval = 0.5
     /// A + tap this soon after the camera counted the same command is the same rep, not a new one.
     static let secondsTapMeansSameRep: TimeInterval = 5
 
