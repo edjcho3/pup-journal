@@ -18,6 +18,7 @@ import AVFoundation
 import CreateML
 import Foundation
 import ImageIO
+import TabularData
 import UniformTypeIdentifiers
 import Vision
 
@@ -66,6 +67,7 @@ do {
         let first = arguments.removeFirst()
         if first == "--train" { addingToTest = false; continue }
         if first == "--test" { addingToTest = true; continue }
+        if first == "--joints" { continue }  // read below, where the model is chosen
         if first == "--photos", !arguments.isEmpty {
             otherDogPhotos = URL(fileURLWithPath: arguments.removeFirst())
             continue
@@ -76,7 +78,7 @@ do {
     }
 }
 guard !trainClips.isEmpty, !testClips.isEmpty else {
-    print("Usage: PostureModel --train <clip> <labels> [...] --test <clip> <labels> [...] [--photos <folder>]")
+    print("Usage: PostureModel --train <clip> <labels> [...] --test <clip> <labels> [...] [--photos <folder>] [--joints]")
     exit(1)
 }
 
@@ -245,6 +247,138 @@ guard trainedPositions.count >= 2 else {
     exit(1)
 }
 
+/// Writes the score lines shared by both kinds of model. `guess` is nil when the model can't
+/// tell at all (for the joints model: no skeleton found), which counts as wrong.
+func report(_ frames: [CroppedFrame], guess: (CroppedFrame) throws -> String?) rethrows {
+    var right = 0
+    var cantTell = 0
+    var mixUps: [String: Int] = [:]
+    var rightByPosition: [String: Int] = [:]
+    for frame in frames {
+        guard let guessed = try guess(frame) else {
+            cantTell += 1
+            continue
+        }
+        if guessed == frame.position {
+            right += 1
+            rightByPosition[frame.position, default: 0] += 1
+        } else {
+            mixUps["\(frame.position) read as \(guessed)", default: 0] += 1
+        }
+    }
+    for position in positions {
+        let count = frames.count { $0.position == position }
+        if count > 0 { print("   \(position): \(rightByPosition[position, default: 0]) of \(count) right") }
+    }
+    for (mixUp, count) in mixUps.sorted(by: { $0.value > $1.value }) { print("   \(count) × \(mixUp)") }
+    if cantTell > 0 {
+        let told = frames.count - cantTell
+        print(String(format: "   No skeleton found in %d (counted as wrong). Of the %d with a skeleton: %d right (%.1f in 10).",
+            cantTell, told, right, told == 0 ? 0 : Double(right) / Double(told) * 10))
+    }
+    let share = frames.isEmpty ? 0 : Double(right) / Double(frames.count)
+    print(String(format: "\nRESULT: %d of %d test frames right (%.1f in 10). Edward's target: 8 to 9 in 10.",
+        right, frames.count, share * 10))
+}
+
+// MARK: - Joints model (--joints): reads the position from the skeleton, not the picture
+
+/// The 25 joints Vision finds, in a fixed order, and each one's mirror image (left <-> right).
+let jointNames: [VNAnimalBodyPoseObservation.JointName] = [
+    .leftEarTop, .leftEarMiddle, .leftEarBottom, .rightEarTop, .rightEarMiddle, .rightEarBottom,
+    .leftEye, .rightEye, .nose, .neck,
+    .leftFrontElbow, .leftFrontKnee, .leftFrontPaw, .rightFrontElbow, .rightFrontKnee, .rightFrontPaw,
+    .leftBackElbow, .leftBackKnee, .leftBackPaw, .rightBackElbow, .rightBackKnee, .rightBackPaw,
+    .tailTop, .tailMiddle, .tailBottom,
+]
+let mirroredJoint = [3, 4, 5, 0, 1, 2, 7, 6, 8, 9, 13, 14, 15, 10, 11, 12, 19, 20, 21, 16, 17, 18, 22, 23, 24]
+/// The app's own cut-off for trusting a joint (DogPoseDetector.minimumConfidence).
+let minimumJointConfidence: Float = 0.3
+/// Fewer joints than this is too little of a skeleton to judge a position from.
+let minimumJoints = 5
+
+/// The skeleton in a picture as one number per joint coordinate: each joint's place relative to
+/// the middle of the skeleton, in units of the skeleton's size (so where the dog is in the
+/// picture and how big doesn't matter), y up. Missing joints are 0 with "found" 0.
+func jointFeatures(of picture: URL) throws -> [Double]? {
+    guard let source = CGImageSourceCreateWithURL(picture as CFURL, nil),
+        let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
+    else { return nil }
+    let request = VNDetectAnimalBodyPoseRequest()
+    try VNImageRequestHandler(cgImage: image).perform([request])
+    let width = Double(image.width), height = Double(image.height)
+    let skeletons: [[CGPoint?]] = (request.results ?? []).map { observation in
+        let points = (try? observation.recognizedPoints(.all)) ?? [:]
+        return jointNames.map { name in
+            guard let point = points[name], point.confidence >= minimumJointConfidence else { return nil }
+            return CGPoint(x: point.location.x * width, y: point.location.y * height)
+        }
+    }
+    guard let joints = skeletons.max(by: { $0.count { $0 != nil } < $1.count { $0 != nil } }),
+        joints.count(where: { $0 != nil }) >= minimumJoints
+    else { return nil }
+    let found = joints.compactMap { $0 }
+    let minX = found.map(\.x).min()!, maxX = found.map(\.x).max()!
+    let minY = found.map(\.y).min()!, maxY = found.map(\.y).max()!
+    let middle = CGPoint(x: (minX + maxX) / 2, y: (minY + maxY) / 2)
+    let size = max(maxX - minX, maxY - minY, 1)
+    return joints.flatMap { joint -> [Double] in
+        guard let joint else { return [0, 0, 0] }
+        return [(joint.x - middle.x) / size, (joint.y - middle.y) / size, 1]
+    }
+}
+
+/// The same skeleton seen in a mirror: x flipped and left and right joints swapped.
+func mirrored(_ features: [Double]) -> [Double] {
+    mirroredJoint.flatMap { source in
+        [-features[source * 3], features[source * 3 + 1], features[source * 3 + 2]]
+    }
+}
+
+let featureColumns = jointNames.indices.flatMap { ["j\($0)x", "j\($0)y", "j\($0)found"] }
+
+func jointTable(_ rows: [[Double]], labels: [String]?) -> DataFrame {
+    var table = DataFrame()
+    for (index, name) in featureColumns.enumerated() { table.append(column: Column(name: name, contents: rows.map { $0[index] })) }
+    if let labels { table.append(column: Column(name: "position", contents: labels)) }
+    return table
+}
+
+if CommandLine.arguments.contains("--joints") {
+    print("\n2. FINDING THE SKELETON in each training picture, and TRAINING on the joints")
+    var rows: [[Double]] = []
+    var labels: [String] = []
+    var noSkeleton = 0
+    for frame in trainingFrames {
+        guard let features = try jointFeatures(of: frame.file) else {
+            noSkeleton += 1
+            continue
+        }
+        rows += [features, mirrored(features)]
+        labels += [frame.position, frame.position]
+    }
+    print("   Skeletons: \(rows.count / 2) of \(trainingFrames.count) training pictures (no skeleton in \(noSkeleton)); "
+        + "each also mirrored")
+    let classifier = try MLBoostedTreeClassifier(
+        trainingData: jointTable(rows, labels: labels), targetColumn: "position", featureColumns: featureColumns,
+        parameters: MLBoostedTreeClassifier.ModelParameters(validation: .none, maxDepth: 6, maxIterations: 200))
+    print(String(format: "   Right on its own training skeletons: %.0f%% (not a fair test; see below)",
+        (1 - classifier.trainingMetrics.classificationError) * 100))
+    let modelFile = outputFolder.appendingPathComponent("CosmoPostureJoints.mlmodel")
+    try classifier.write(to: modelFile)
+    print("   Saved \(modelFile.path)")
+
+    print("\n3. TESTING on \(testClips.map(\.name).joined(separator: ", ")) (never seen in training)")
+    var guesses: [URL: String] = [:]
+    let testWithSkeleton = try testing.frames.compactMap { frame in try jointFeatures(of: frame.file).map { (frame, $0) } }
+    if !testWithSkeleton.isEmpty {
+        let predicted = try classifier.predictions(from: jointTable(testWithSkeleton.map(\.1), labels: nil))
+        for (index, pair) in testWithSkeleton.enumerated() { guesses[pair.0.file] = predicted[index] as? String }
+    }
+    report(testing.frames) { guesses[$0.file] }
+    exit(0)
+}
+
 // MARK: - Training
 
 print("\n2. TRAINING on \(trainClips.map(\.name).joined(separator: ", "))")
@@ -265,27 +399,4 @@ if positions.contains(where: { position in
 }) {
     print("   Note: the test has positions the model never trained on, so it can't get those right.")
 }
-var right = 0
-var mixUps: [String: Int] = [:]
-var wrongTimes: [String] = []
-for frame in testing.frames {
-    let guess = try classifier.prediction(from: frame.file)
-    if guess == frame.position {
-        right += 1
-    } else {
-        mixUps["\(frame.position) read as \(guess)", default: 0] += 1
-        wrongTimes.append(String(format: "%@ %.2fs", frame.clip, frame.time))
-    }
-}
-for position in positions {
-    let ofPosition = testing.frames.filter { $0.position == position }
-    guard !ofPosition.isEmpty else { continue }
-    let rightOfPosition = try ofPosition.count { try classifier.prediction(from: $0.file) == position }
-    print("   \(position): \(rightOfPosition) of \(ofPosition.count) right")
-}
-for (mixUp, count) in mixUps.sorted(by: { $0.value > $1.value }) { print("   \(count) × \(mixUp)") }
-if !wrongTimes.isEmpty { print("   Wrong at: \(wrongTimes.joined(separator: ", "))") }
-
-let share = testing.frames.isEmpty ? 0 : Double(right) / Double(testing.frames.count)
-print(String(format: "\nRESULT: %d of %d test frames right (%.1f in 10). Edward's target: 8 to 9 in 10.",
-    right, testing.frames.count, share * 10))
+try report(testing.frames) { try classifier.prediction(from: $0.file) }
