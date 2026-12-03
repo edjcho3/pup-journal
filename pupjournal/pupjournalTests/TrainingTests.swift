@@ -282,15 +282,60 @@ struct AlreadyInPositionTests {
     }
 
     @Test func standingUpLetsTheCommandBeDoneForReal() {
-        let session = TrainingSessionModel()
+        let clock = TestClock()
+        let session = TrainingSessionModel(now: { clock.now })
         session.heard("Sit", expectedPosture: .sitting, currentPosture: .sitting)
         session.dogPostureChanged(to: nil)  // a moment the camera can't tell doesn't count
         #expect(session.awaited?.dogWasAlreadyInPosition == true)
         session.dogPostureChanged(to: .standing)
-        #expect(session.awaited?.dogWasAlreadyInPosition == false)
+        clock.advance(TrainingSessionModel.secondsToHold + 0.1)
         // Sitting again after standing up is the real thing, so it isn't flagged again.
         session.dogPostureChanged(to: .sitting)
         #expect(session.awaited?.dogWasAlreadyInPosition == false)
+        clock.advance(TrainingSessionModel.secondsToHold + 0.1)
+        #expect(session.countIfHeld(currentPosture: .sitting)?.commandName == "Sit")
+    }
+
+    @Test func panningAwayAndBackDoesntCountAPositionTheDogNeverLeft() {
+        // Edward's bug clip at 0:49–0:54: Cosmo lay the whole time, but a moment's misread while
+        // the phone panned cleared "already lying down", and lying again counted Down.
+        let clock = TestClock()
+        let session = TrainingSessionModel(now: { clock.now })
+        session.heard("Down", expectedPosture: .lyingDown, currentPosture: .lyingDown)
+        session.dogPostureChanged(to: nil)
+        clock.advance(0.5)
+        session.dogPostureChanged(to: .sitting)  // misread while panning
+        clock.advance(0.2)
+        session.dogPostureChanged(to: nil)
+        clock.advance(1)
+        session.dogPostureChanged(to: .lyingDown)  // pointing back at Cosmo
+        clock.advance(1)
+        #expect(session.countIfHeld(currentPosture: .lyingDown) == nil)
+        #expect(session.awaited?.dogWasAlreadyInPosition == true)
+    }
+
+    @Test func aCommandSaidWhileThePhoneIsTiltedDoesntCountThePositionTheDogWasIn() {
+        // Edward's bug clip at 0:35: Down said with the phone tilted, then levelled at Cosmo,
+        // who was already lying.
+        let clock = TestClock()
+        let session = TrainingSessionModel(now: { clock.now })
+        session.heard("Down", expectedPosture: .lyingDown, currentPosture: nil)
+        clock.advance(1)
+        session.dogPostureChanged(to: .lyingDown)
+        clock.advance(1)
+        #expect(session.countIfHeld(currentPosture: .lyingDown) == nil)
+    }
+
+    @Test func aCommandSaidWhileThePhoneIsTiltedStillCountsOnceTheDogReallyDoesIt() {
+        let clock = TestClock()
+        let session = TrainingSessionModel(now: { clock.now })
+        session.heard("Down", expectedPosture: .lyingDown, currentPosture: nil)
+        clock.advance(0.5)
+        session.dogPostureChanged(to: .standing)  // phone levelled: Cosmo is standing
+        clock.advance(1)
+        session.dogPostureChanged(to: .lyingDown)  // and lies down
+        clock.advance(TrainingSessionModel.secondsToHold + 0.1)
+        #expect(session.countIfHeld(currentPosture: .lyingDown)?.commandName == "Down")
     }
 
     @Test func aDogInAnotherPositionIsNotMarked() {

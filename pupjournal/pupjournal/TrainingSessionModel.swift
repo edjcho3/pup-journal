@@ -33,12 +33,33 @@ struct AwaitedCommand: Equatable {
     let heardAt: Date
     /// The position the camera checks for this command (sitting for Sit), if any.
     let expectedPosture: DogPosture?
-    /// True while the dog has been in that position since before the command, which doesn't
-    /// count as doing it. Becomes false once the dog is seen in another position.
-    var dogWasAlreadyInPosition: Bool
+    /// What the camera saw when the command was heard (nil when it couldn't tell).
+    let postureWhenHeard: DogPosture?
+    /// True until the camera has seen the dog hold another position for `secondsToHold`.
+    /// Needed when the dog was already in the expected position when the command was said, or
+    /// the camera couldn't tell (phone tilted, dog out of view): otherwise panning away and
+    /// back counted a position the dog never left (Edward's bug clip, 2026-12-03).
+    var mustSeeAnotherPositionFirst: Bool
+    /// When the camera started seeing the dog in another position, while that still holds.
+    var otherPositionSeenSince: Date? = nil
     /// When the camera started seeing the dog in the expected position, if it still does.
     /// The rep counts only after the position has held for `secondsToHold`.
     var postureSeenSince: Date? = nil
+
+    init(commandName: String, heardAt: Date, expectedPosture: DogPosture?, postureWhenHeard: DogPosture?) {
+        self.commandName = commandName
+        self.heardAt = heardAt
+        self.expectedPosture = expectedPosture
+        self.postureWhenHeard = postureWhenHeard
+        mustSeeAnotherPositionFirst =
+            expectedPosture != nil && (postureWhenHeard == nil || postureWhenHeard == expectedPosture)
+    }
+
+    /// The dog was seen in the position when the command was said, and hasn't left it since:
+    /// the banner says so, since that doesn't count as doing the command.
+    var dogWasAlreadyInPosition: Bool {
+        mustSeeAnotherPositionFirst && postureWhenHeard != nil && postureWhenHeard == expectedPosture
+    }
 }
 
 /// Times a training session, counts reps per command, and tracks the command the trainer
@@ -98,20 +119,25 @@ final class TrainingSessionModel {
         start()
         let command = AwaitedCommand(
             commandName: commandName, heardAt: now(), expectedPosture: expectedPosture,
-            dogWasAlreadyInPosition: expectedPosture != nil && currentPosture == expectedPosture)
+            postureWhenHeard: currentPosture)
         awaited = command
         return command
     }
 
     /// Tells the session the camera now sees the dog in `posture` (nil when it can't tell).
-    /// Once the dog leaves the position it was already in, the command can be done for real.
-    /// Seeing the expected position starts the hold timer; losing it stops the timer.
+    /// If the dog must first be seen in another position, that position counts once it has
+    /// held for `secondsToHold`, checked when it ends (the dog can't get into the expected
+    /// position without leaving it). A shorter misread, such as while the phone pans, doesn't.
+    /// After that, seeing the expected position starts the hold timer; losing it stops it.
     func dogPostureChanged(to posture: DogPosture?) {
-        guard let current = awaited else { return }
-        if current.dogWasAlreadyInPosition, let posture, posture != current.expectedPosture {
-            awaited?.dogWasAlreadyInPosition = false
+        guard let current = awaited, let expected = current.expectedPosture else { return }
+        if current.mustSeeAnotherPositionFirst {
+            if let since = current.otherPositionSeenSince, now().timeIntervalSince(since) >= Self.secondsToHold {
+                awaited?.mustSeeAnotherPositionFirst = false
+            }
+            awaited?.otherPositionSeenSince = posture != nil && posture != expected ? now() : nil
         }
-        guard awaited?.dogWasAlreadyInPosition == false, let expected = current.expectedPosture else { return }
+        guard awaited?.mustSeeAnotherPositionFirst == false else { return }
         if posture == expected {
             if awaited?.postureSeenSince == nil { awaited?.postureSeenSince = now() }
         } else {
@@ -124,7 +150,7 @@ final class TrainingSessionModel {
     /// about `secondsToHold` after the position was first seen.
     @discardableResult
     func countIfHeld(currentPosture: DogPosture?) -> LoggedRep? {
-        guard let current = awaited, !current.dogWasAlreadyInPosition, let expected = current.expectedPosture,
+        guard let current = awaited, !current.mustSeeAnotherPositionFirst, let expected = current.expectedPosture,
             currentPosture == expected, let since = current.postureSeenSince,
             now().timeIntervalSince(since) >= Self.secondsToHold
         else { return nil }
