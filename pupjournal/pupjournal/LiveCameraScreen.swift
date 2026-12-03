@@ -232,7 +232,8 @@ struct CameraTrainingView: View {
     private func startListening() async {
         await listener.start(commands: commands.map(\.spokenCommand)) { commandName in
             let expected = commands.first { $0.name == commandName }?.detectableAction.posture
-            session.heard(commandName, expectedPosture: expected, currentPosture: camera.posture)
+            let command = session.heard(commandName, expectedPosture: expected, currentPosture: camera.posture)
+            CommandAttempt.save(command, in: modelContext)
         }
     }
 }

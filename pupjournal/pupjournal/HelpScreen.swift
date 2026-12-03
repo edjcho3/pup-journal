@@ -30,6 +30,7 @@ struct HelpTopic: Identifiable {
             steps: [
                 "A green dot marks each day you trained.",
                 "Tap a day to see every command, how many reps, and any sessions you recorded.",
+                "Commands the app heard you say also show how often your dog did them and how fast. Below the day, the month's summary compares each command with the month before.",
                 "Trained without the app? Tap Log training to add reps by hand, for today or any past day.",
             ],
             tip: "Reps you count in the camera are saved here automatically."),

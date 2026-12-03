@@ -104,5 +104,5 @@ struct HomeOption: View {
 
 #Preview {
     ContentView()
-        .modelContainer(for: [TrainingCommand.self, RepRecord.self, SessionRecording.self], inMemory: true)
+        .modelContainer(for: [TrainingCommand.self, RepRecord.self, CommandAttempt.self, SessionRecording.self], inMemory: true)
 }

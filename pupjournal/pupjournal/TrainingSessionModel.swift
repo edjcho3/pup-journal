@@ -7,6 +7,11 @@ struct LoggedRep: Identifiable, Equatable {
     let commandName: String
     let secondsIntoSession: TimeInterval
     let markedAutomatically: Bool
+    /// The heard command this rep answered, if it was being waited for, and how long after
+    /// the command it came: the dog's response time.
+    var answered: (attemptID: UUID, responseTime: TimeInterval)? = nil
+
+    static func == (lhs: LoggedRep, rhs: LoggedRep) -> Bool { lhs.id == rhs.id }
 }
 
 /// What the end-of-session screen shows.
@@ -22,6 +27,8 @@ struct SessionSummary: Identifiable, Equatable {
 
 /// A command the trainer just said, which the dog now has a short time to do.
 struct AwaitedCommand: Equatable {
+    /// Matches the saved CommandAttempt, so the rep that answers it can mark it done.
+    let attemptID = UUID()
     let commandName: String
     let heardAt: Date
     /// The position the camera checks for this command (sitting for Sit), if any.
@@ -83,11 +90,17 @@ final class TrainingSessionModel {
     /// Starts waiting for the dog to do a command the trainer just said. A new command
     /// replaces the old one. `expectedPosture` is what the camera checks for this command,
     /// and `currentPosture` what the camera sees right now.
-    func heard(_ commandName: String, expectedPosture: DogPosture? = nil, currentPosture: DogPosture? = nil) {
+    /// Returns the command now awaited, to save as an attempt.
+    @discardableResult
+    func heard(_ commandName: String, expectedPosture: DogPosture? = nil, currentPosture: DogPosture? = nil)
+        -> AwaitedCommand
+    {
         start()
-        awaited = AwaitedCommand(
+        let command = AwaitedCommand(
             commandName: commandName, heardAt: now(), expectedPosture: expectedPosture,
             dogWasAlreadyInPosition: expectedPosture != nil && currentPosture == expectedPosture)
+        awaited = command
+        return command
     }
 
     /// Tells the session the camera now sees the dog in `posture` (nil when it can't tell).
@@ -153,8 +166,11 @@ final class TrainingSessionModel {
     @discardableResult
     func markRep(for commandName: String, automatically: Bool = false) -> LoggedRep {
         start()
-        if awaited?.commandName == commandName { awaited = nil }
-        let rep = LoggedRep(commandName: commandName, secondsIntoSession: elapsed, markedAutomatically: automatically)
+        var rep = LoggedRep(commandName: commandName, secondsIntoSession: elapsed, markedAutomatically: automatically)
+        if let awaited, awaited.commandName == commandName {
+            rep.answered = (awaited.attemptID, now().timeIntervalSince(awaited.heardAt))
+            self.awaited = nil
+        }
         reps.append(rep)
         return rep
     }

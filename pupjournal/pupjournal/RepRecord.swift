@@ -38,13 +38,16 @@ final class RepRecord {
 
     var source: RepSource { RepSource(rawValue: sourceName) ?? .manual }
 
-    /// Saves a rep counted during training.
+    /// Saves a rep counted during training, and marks the heard command it answered as done.
     static func save(_ rep: LoggedRep, on date: Date, source: RepSource, in context: ModelContext) {
         context.insert(RepRecord(id: rep.id, date: date, commandName: rep.commandName, source: source))
+        CommandAttempt.markDone(by: rep, in: context)
     }
 
-    /// Deletes the saved copy of a rep that was taken back.
+    /// Deletes the saved copy of a rep that was taken back, and makes the heard command it
+    /// answered not done again.
     static func delete(repID: UUID, in context: ModelContext) {
+        CommandAttempt.undo(repID: repID, in: context)
         // Fetch and delete one by one: a batch delete would miss a rep inserted moments ago
         // that hasn't been written to storage yet. If the fetch ever fails, one extra rep
         // stays in the history; the session itself is fine.

@@ -13,6 +13,7 @@ struct LoggingDay: Identifiable, Hashable {
 struct TrainingSessionsScreen: View {
     @Query(sort: \RepRecord.date) private var records: [RepRecord]
     @Query(sort: \SessionRecording.date) private var recordings: [SessionRecording]
+    @Query(sort: \CommandAttempt.heardAt) private var attempts: [CommandAttempt]
     @State private var selectedDay: DateComponents = TrainingHistory.dayKey(.now)
     @State private var loggingDay: LoggingDay?
 
@@ -21,10 +22,12 @@ struct TrainingSessionsScreen: View {
             VStack(alignment: .leading, spacing: 16) {
                 TrainingCalendar(
                     trainedDays: TrainingHistory.trainedDays(in: records)
+                        .union(TrainingHistory.askedDays(in: attempts))
                         .union(TrainingHistory.recordedDays(in: recordings)),
                     selectedDay: $selectedDay)
                     .frame(height: 400)
                 dayDetails
+                monthSummary
             }
             .padding()
         }
@@ -33,26 +36,27 @@ struct TrainingSessionsScreen: View {
         .navigationDestination(item: $loggingDay) { TrainingSessionScreen(day: $0.day) }
     }
 
+    private func progress(in interval: DateInterval?) -> [CommandProgress] {
+        interval.map { TrainingHistory.progress(in: $0, records: records, attempts: attempts) } ?? []
+    }
+
     private var dayDetails: some View {
+        let dayProgress = progress(in: TrainingHistory.interval(ofDay: selectedDay))
         let counts = TrainingHistory.counts(on: selectedDay, in: records)
         let dayRecordings = TrainingHistory.recordings(on: selectedDay, in: recordings)
         return VStack(alignment: .leading, spacing: 10) {
             Text(dayTitle).font(.title3.bold())
-            if counts.isEmpty && dayRecordings.isEmpty {
+            if dayProgress.isEmpty && dayRecordings.isEmpty {
                 Text("No training logged on this day.")
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(counts, id: \.commandName) { count in
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack {
-                            Text(count.commandName).font(.headline)
-                            Spacer()
-                            Text("\(count.total)").font(.headline.monospacedDigit())
-                        }
-                        Text(sourceText(count))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                ForEach(dayProgress, id: \.commandName) { command in
+                    CommandProgressRow(
+                        progress: command,
+                        details: [
+                            counts.first { $0.commandName == command.commandName }.map(sourceText),
+                            command.successText,
+                        ])
                     Divider()
                 }
             }
@@ -84,6 +88,44 @@ struct TrainingSessionsScreen: View {
         }
     }
 
+    /// How each command went in the selected day's month, compared with the month before.
+    private var monthSummary: some View {
+        let monthProgress = progress(in: TrainingHistory.interval(ofMonthContaining: selectedDay))
+        let earlierProgress = progress(in: TrainingHistory.interval(ofMonthBefore: selectedDay))
+        let earlierName = TrainingHistory.interval(ofMonthBefore: selectedDay)
+            .map { $0.start.formatted(.dateTime.month(.wide)) } ?? ""
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(monthTitle).font(.title3.bold())
+            if monthProgress.isEmpty {
+                Text("No training logged this month yet.")
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(monthProgress, id: \.commandName) { command in
+                    CommandProgressRow(
+                        progress: command,
+                        details: [
+                            command.successText,
+                            command.comparison(
+                                to: earlierProgress.first { $0.commandName == command.commandName },
+                                periodName: earlierName),
+                        ])
+                    Divider()
+                }
+                Text("Success rates and response times count commands the app heard you say, from December 2 on.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding()
+        .background(.fill.tertiary, in: .rect(cornerRadius: 16))
+    }
+
+    private var monthTitle: String {
+        guard let month = TrainingHistory.interval(ofMonthContaining: selectedDay) else { return "This month" }
+        let name = month.start.formatted(.dateTime.month(.wide).year())
+        return month.contains(.now) ? "\(name) so far" : "\(name) summary"
+    }
+
     private var isToday: Bool { selectedDay == TrainingHistory.dayKey(.now) }
 
     private var dayTitle: String {
@@ -96,6 +138,27 @@ struct TrainingSessionsScreen: View {
             count.bySource[source].map { "\($0) \(source.label)" }
         }
         .joined(separator: " · ")
+    }
+}
+
+/// One command's reps, with lines of detail under it (any nil line is left out).
+struct CommandProgressRow: View {
+    let progress: CommandProgress
+    let details: [String?]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(progress.commandName).font(.headline)
+                Spacer()
+                Text(progress.reps == 1 ? "1 rep" : "\(progress.reps) reps").font(.headline.monospacedDigit())
+            }
+            ForEach(details.compactMap { $0 }, id: \.self) { line in
+                Text(line)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 }
 
