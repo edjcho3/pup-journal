@@ -91,6 +91,12 @@ struct CameraTrainingView: View {
                     VStack(spacing: 2) {
                         Text(cameraStatusText)
                             .font(.caption.weight(camera.posture == nil ? .regular : .semibold))
+                        if let energy = camera.energy, !camera.dogs.isEmpty {
+                            Label("Energy: \(energy.label)", systemImage: energy.systemImage)
+                                .font(.caption.weight(.semibold))
+                                .contentTransition(.opacity)
+                                .animation(.default, value: energy)
+                        }
                         if isShowingOffScreenWarning && !camera.dogs.isEmpty {
                             Label("Dog not fully in the frame", systemImage: "exclamationmark.triangle.fill")
                                 .font(.caption.weight(.semibold))

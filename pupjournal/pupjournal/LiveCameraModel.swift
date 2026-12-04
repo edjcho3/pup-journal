@@ -32,6 +32,10 @@ final class LiveCameraModel {
     private let motion = CMMotionManager()
     // The camera delivers about 15 analyzed frames a second, so this is also about half a second.
     private var postureSmoother = PostureSmoother(window: 8, needed: 5)
+    /// How lively the main dog in view is, or nil when it was seen too little to tell. Read at
+    /// any phone angle, since it measures movement, not position.
+    private(set) var energy: EnergyLevel?
+    private var energyMeter = EnergyMeter()
 
     /// When the session being recorded started, or nil when not recording.
     private(set) var recordingStartedAt: Date?
@@ -89,6 +93,8 @@ final class LiveCameraModel {
         motion.stopDeviceMotionUpdates()
         dogs = []
         posture = nil
+        energy = nil
+        energyMeter = EnergyMeter()
     }
 
     private func hasCameraPermission() async -> Bool {
@@ -139,9 +145,11 @@ final class LiveCameraModel {
             tiltDown = motion.deviceMotion.map { CameraAngle.tiltDownDegrees(gravityZ: $0.gravity.z) }
             // Read positions only when the phone is roughly level with the dog.
             let angleIsUsable = tiltDown.map(CameraAngle.canReadPosture(tiltDown:)) ?? true
-            let mainDog = angleIsUsable ? found.max { $0.joints.count < $1.joints.count } : nil
+            let mainDog = found.max { $0.joints.count < $1.joints.count }
             let aspect = frameSize.height / max(frameSize.width, 1)
-            posture = postureSmoother.add(mainDog.flatMap { PostureReader.posture(of: $0, aspectRatio: aspect) })
+            posture = postureSmoother.add(
+                angleIsUsable ? mainDog.flatMap { PostureReader.posture(of: $0, aspectRatio: aspect) } : nil)
+            energy = energyMeter.add(mainDog, videoSize: frameSize, at: Date.now.timeIntervalSinceReferenceDate)
         case .failure(let error):
             stop()
             state = .failed("Dog detection stopped working (\(error.localizedDescription)).")
