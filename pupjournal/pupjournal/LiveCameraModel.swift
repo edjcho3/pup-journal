@@ -39,6 +39,9 @@ final class LiveCameraModel {
     /// The dog positions and energy are read from: the chosen dog when one was chosen (nil
     /// while it is out of sight), otherwise the dog seen most clearly.
     private(set) var mainDog: DogPose?
+    /// A steadied box around the main dog, for drawing its outline.
+    private(set) var outline: CGRect?
+    private var outlineSmoother = OutlineSmoother()
     /// Where the chosen dog is, or nil when no dog was chosen.
     private(set) var chosenDog: TrackedDog?
     /// True while waiting for the user to tap the dog to follow.
@@ -151,6 +154,8 @@ final class LiveCameraModel {
         motion.stopDeviceMotionUpdates()
         dogs = []
         mainDog = nil
+        outline = nil
+        outlineSmoother = OutlineSmoother()
         forgetChosenDog()
         isChoosingDog = false
         frozenFrame = nil
@@ -220,6 +225,7 @@ final class LiveCameraModel {
             // Read positions only when the phone is roughly level with the dog.
             let angleIsUsable = tiltDown.map(CameraAngle.canReadPosture(tiltDown:)) ?? true
             mainDog = followChosenDog(in: found)
+            outline = outlineSmoother.add(mainDog?.bounds)
             let aspect = frameSize.height / max(frameSize.width, 1)
             posture = postureSmoother.add(
                 angleIsUsable ? mainDog.flatMap { PostureReader.posture(of: $0, aspectRatio: aspect) } : nil)

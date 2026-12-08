@@ -60,6 +60,9 @@ struct CameraTrainingView: View {
     @State private var isSavingRecording = false
     /// Shown instead of "Tap your dog" when a tap while choosing a dog missed every dog.
     @State private var chooseDogHint: String?
+    /// Off by default: an outline around the dog is calmer to look at. The skeleton is for
+    /// checking how the app reads the dog.
+    @AppStorage("showSkeleton") private var showSkeleton = false
     @Environment(\.modelContext) private var modelContext
 
     /// Warn once this share of the main dog's points is cropped off the picture (Edward's choice).
@@ -80,20 +83,23 @@ struct CameraTrainingView: View {
     var body: some View {
         VStack(spacing: 10) {
             CameraPreview(session: camera.session)
-                .overlay { skeletonLayer }
+                .overlay { dogLayer }
                 .overlay { RepCountedCheck(repCount: session.reps.count) }
                 .overlay(alignment: .top) {
-                    AwaitedCommandBanner(session: session, dogName: dogName).padding(8)
-                }
-                .overlay(alignment: .center) {
-                    if let notice, !camera.isChoosingDog {
-                        BannerLabel(text: notice.text, systemImage: notice.systemImage)
+                    // All messages go at the top, so nothing covers the dog.
+                    VStack(spacing: 0) {
+                        AwaitedCommandBanner(session: session, dogName: dogName)
+                        if let notice, !camera.isChoosingDog {
+                            BannerLabel(text: notice.text, systemImage: notice.systemImage)
+                        }
                     }
+                    .padding(8)
                 }
                 .overlay(alignment: .bottom) {
-                    VStack(alignment: .trailing, spacing: 8) {
-                        chooseDogButton
+                    HStack(alignment: .bottom, spacing: 8) {
                         cameraStatus
+                        Spacer(minLength: 0)
+                        chooseDogButton
                     }
                     .padding(8)
                 }
@@ -132,6 +138,10 @@ struct CameraTrainingView: View {
         }
         .padding()
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Toggle("Show skeleton", systemImage: "point.3.connected.trianglepath.dotted", isOn: $showSkeleton)
+                    .toggleStyle(.button)
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button("Edit commands", systemImage: "list.bullet") { isEditingCommands = true }
             }
@@ -174,20 +184,21 @@ struct CameraTrainingView: View {
 
     // MARK: - Following one dog
 
-    /// Every dog while none is chosen, otherwise only the chosen one, faded while it is
-    /// briefly missed. While choosing, a still picture covers the live one and a tap picks a dog.
-    @ViewBuilder private var skeletonLayer: some View {
+    /// An outline around the dog being read (or its skeleton, when the switch is on), faded
+    /// while a chosen dog is briefly missed. While choosing, a still picture covers the live one
+    /// with every dog marked, and a tap picks one.
+    @ViewBuilder private var dogLayer: some View {
         if camera.isChoosingDog {
             if let frozen = camera.frozenFrame {
                 GeometryReader { geometry in
                     ZStack {
-                        // Scaled to fill and centered, like the live preview, so skeletons line up.
+                        // Scaled to fill and centered, like the live preview, so the marks line up.
                         Image(decorative: frozen.picture, scale: 1)
                             .resizable()
                             .scaledToFill()
                             .frame(width: geometry.size.width, height: geometry.size.height)
                             .clipped()
-                        SkeletonOverlay(dogs: frozen.dogs, videoSize: frozen.size, pictureFillsBox: true)
+                        dogMarks(frozen.dogs, videoSize: frozen.size)
                         Color.clear
                             .contentShape(.rect)
                             .onTapGesture { location in
@@ -196,7 +207,7 @@ struct CameraTrainingView: View {
                     }
                 }
             }
-        } else {
+        } else if showSkeleton {
             switch camera.chosenDog {
             case nil:
                 SkeletonOverlay(dogs: camera.dogs, videoSize: camera.frameSize, pictureFillsBox: true)
@@ -206,6 +217,21 @@ struct CameraTrainingView: View {
                 SkeletonOverlay(dogs: [pose], videoSize: camera.frameSize, pictureFillsBox: true).opacity(0.4)
             case .lost:
                 EmptyView()
+            }
+        } else if let outline = camera.outline {
+            let isHolding = if case .holding = camera.chosenDog { true } else { false }
+            DogOutline(box: outline, videoSize: camera.frameSize)
+                .opacity(isHolding ? 0.4 : 1)
+        }
+    }
+
+    /// Skeletons or outlines (per the switch) on every dog in a frozen picture.
+    @ViewBuilder private func dogMarks(_ dogs: [DogPose], videoSize: CGSize) -> some View {
+        if showSkeleton {
+            SkeletonOverlay(dogs: dogs, videoSize: videoSize, pictureFillsBox: true)
+        } else {
+            ForEach(dogs.indices, id: \.self) { index in
+                if let box = dogs[index].bounds { DogOutline(box: box, videoSize: videoSize) }
             }
         }
     }
@@ -238,32 +264,25 @@ struct CameraTrainingView: View {
             chooseDogHint = nil
         } else {
             chooseDogHint = camera.frozenFrame?.dogs.isEmpty ?? true
-                ? "No dog found in this picture. Tap Cancel and try again."
-                : "Tap on one of the skeletons."
+                ? "No dog here. Tap Cancel and try again."
+                : "Tap on one of the dogs"
         }
     }
 
-    /// The position, energy and framing of the dog being followed, under the picture.
+    /// One line under the picture: the dog's position and energy ("Sitting · Calm"), or the one
+    /// thing that needs fixing first (in orange).
     private var cameraStatus: some View {
-        VStack(spacing: 2) {
-            Text(cameraStatusText)
-                .font(.caption.weight(camera.posture == nil || camera.isChoosingDog ? .regular : .semibold))
-            if let energy = camera.energy, camera.mainDog != nil, !camera.isChoosingDog {
-                Label("Energy: \(energy.label)", systemImage: energy.systemImage)
-                    .font(.caption.weight(.semibold))
-                    .contentTransition(.opacity)
-                    .animation(.default, value: energy)
-            }
-            if isShowingOffScreenWarning && camera.mainDog != nil && !camera.isChoosingDog {
-                Label("Dog not fully in the frame", systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.orange)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 4)
-        .background(.ultraThinMaterial, in: .rect(cornerRadius: 12))
-        .frame(maxWidth: .infinity)
+        let (text, isWarning) = cameraStatusLine
+        return Text(text)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(isWarning ? .orange : .primary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(.ultraThinMaterial, in: .capsule)
+            .contentTransition(.opacity)
+            .animation(.default, value: text)
     }
 
     // MARK: - Recording
@@ -311,19 +330,21 @@ struct CameraTrainingView: View {
         }
     }
 
-    private var cameraStatusText: String {
+    private var cameraStatusLine: (text: String, isWarning: Bool) {
         if camera.isChoosingDog {
-            if camera.frozenFrame == nil { return "Holding the picture…" }
-            return chooseDogHint ?? "Tap your dog on the picture."
+            if camera.frozenFrame == nil { return ("Holding the picture…", false) }
+            return (chooseDogHint ?? "Tap your dog", chooseDogHint != nil)
         }
-        if camera.cantTellWhichDog { return "Lost your dog. Tap My dog to choose it again." }
-        if case .lost = camera.chosenDog { return "Can't see your dog. Point the camera at it." }
-        if camera.dogs.isEmpty { return "Point the camera at your dog" }
+        if camera.cantTellWhichDog { return ("Lost your dog. Tap My dog.", true) }
+        if case .lost = camera.chosenDog { return ("Can't see your dog", true) }
+        if camera.dogs.isEmpty { return ("Point the camera at your dog", false) }
+        if isShowingOffScreenWarning && camera.mainDog != nil { return ("Dog not fully in the frame", true) }
         if let tilt = camera.tiltDown, !CameraAngle.canReadPosture(tiltDown: tilt) {
-            return "Phone tilted \(Int(tilt.rounded()))° down. Hold it level with your dog to see positions."
+            return ("Hold the phone level with your dog", true)
         }
-        if let posture = camera.posture { return posture.label }
-        return "Can't tell your dog's position. Film from the side."
+        let position = camera.posture?.label ?? "Position unclear"
+        guard let energy = camera.energy, camera.mainDog != nil else { return (position, false) }
+        return ("\(position) · \(energy.label)", false)
     }
 
     private func startListening() async {
