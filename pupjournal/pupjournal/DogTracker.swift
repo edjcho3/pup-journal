@@ -99,3 +99,109 @@ nonisolated enum DogTracker {
         return candidates.min(by: { $0.1 < $1.1 })?.0
     }
 }
+
+/// Follows the chosen dog in the live camera, one frame at a time.
+///
+/// Mainly by position: the dog nearest where the chosen one just was. A dog's coat color reads
+/// quite differently from frame to frame as it turns (Cosmo's sweater, fur and the floor behind
+/// him get mixed in; IMG_2281 read 0.01–0.22 apart for Cosmo alone), so coat color only decides
+/// between dogs that are both close, and finds the dog when it jumps across the picture (a
+/// handheld phone panning) or comes back into view: if exactly one dog in view looks like it.
+nonisolated struct LiveDogTracker {
+    /// How long a missed dog keeps its last skeleton (faded) before it counts as lost. Vision
+    /// often misses a dog for a few frames, even when it is in plain view.
+    static let framesToHold = 15  // 1 s at the camera's ~15 analyzed frames a second
+    /// Pieces of skeleton smaller than this are Vision splitting a dog, not a dog.
+    static let minimumJoints = 4
+    /// How far (as a fraction of the picture) the dog may move between frames, at least, or a
+    /// third of its size if that is more.
+    static let minimumJump = 0.08
+    /// How much further it may have moved for each frame it was missed, up to `maximumJump`.
+    static let extraJumpPerMissedFrame = 0.02
+    static let maximumJump = 0.3
+    /// A lone dog nearby whose coat is further than this from the chosen dog's is another dog
+    /// that walked into its place. Cosmo himself read up to about 0.15 from his usual coat.
+    static let maximumCoatDistanceNearby = 0.17
+    /// Two nearby dogs whose coats are closer than this to each other can't be told apart by
+    /// color, so the one nearest the chosen dog's last place wins.
+    static let coatDifferenceThatCounts = 0.05
+    /// The chosen dog's coat is averaged over this many sightings, since one frame is noisy.
+    static let sightingsForCoat = 10
+
+    /// True when the dog was lost and two dogs in view look like it (or its coat was never
+    /// read), so the user must choose it again.
+    private(set) var cantTellWhichDog = false
+    private var last: DogPose
+    private var missedFrames = 0
+    private var coatSightings: [CoatColor] = []
+
+    init(chosen: DogPose) {
+        last = chosen
+        if let coat = chosen.coatColor { coatSightings = [coat] }
+    }
+
+    /// The chosen dog's usual coat color, or nil if it was never read.
+    var coat: CoatColor? {
+        guard !coatSightings.isEmpty else { return nil }
+        let count = Double(coatSightings.count)
+        return CoatColor(
+            red: coatSightings.map(\.red).reduce(0, +) / count,
+            green: coatSightings.map(\.green).reduce(0, +) / count,
+            blue: coatSightings.map(\.blue).reduce(0, +) / count)
+    }
+
+    /// Finds the chosen dog among the dogs in the newest frame.
+    mutating func update(with dogs: [DogPose]) -> TrackedDog {
+        let dogs = dogs.filter { $0.joints.count >= Self.minimumJoints && $0.center != nil }
+        if missedFrames <= Self.framesToHold, let match = nearbyMatch(in: dogs) {
+            return found(match)
+        }
+        let lookAlikes = coat.map { coat in
+            dogs.filter { $0.coatColor.map { coat.distance(to: $0) <= Self.maximumCoatDistanceNearby } ?? false }
+        }
+        if let lookAlikes, lookAlikes.count == 1 { return found(lookAlikes[0]) }
+        missedFrames += 1
+        if missedFrames <= Self.framesToHold { return .holding(last) }
+        cantTellWhichDog = !dogs.isEmpty && (lookAlikes?.count ?? 2) > 1
+        return .lost
+    }
+
+    /// The dog close to where the chosen one just was; if several are, the one whose coat looks
+    /// most like it, unless their coats look alike, and then the nearest.
+    private func nearbyMatch(in dogs: [DogPose]) -> DogPose? {
+        guard let lastCenter = last.center else { return nil }
+        let size = last.bounds.map { max($0.width, $0.height) } ?? 0
+        let allowedJump = min(
+            Self.maximumJump, max(Self.minimumJump, size / 3) + Self.extraJumpPerMissedFrame * Double(missedFrames))
+        let nearby = dogs.map { dog in (dog: dog, jump: Self.distance(dog.center!, lastCenter)) }
+            .filter { $0.jump <= allowedJump }
+            .sorted { $0.jump < $1.jump }
+        guard let nearest = nearby.first else { return nil }
+        guard let coat else { return nearest.dog }
+        if nearby.count == 1 {
+            let distance = nearest.dog.coatColor.map { coat.distance(to: $0) } ?? 0
+            return distance <= Self.maximumCoatDistanceNearby ? nearest.dog : nil
+        }
+        let byCoat = nearby.compactMap { candidate in
+            candidate.dog.coatColor.map { (dog: candidate.dog, distance: coat.distance(to: $0)) }
+        }.sorted { $0.distance < $1.distance }
+        guard byCoat.count > 1, byCoat[1].distance - byCoat[0].distance >= Self.coatDifferenceThatCounts else {
+            return nearest.dog
+        }
+        return byCoat[0].dog
+    }
+
+    private mutating func found(_ dog: DogPose) -> TrackedDog {
+        last = dog
+        missedFrames = 0
+        cantTellWhichDog = false
+        if coatSightings.count < Self.sightingsForCoat, let coatColor = dog.coatColor {
+            coatSightings.append(coatColor)
+        }
+        return .found(dog)
+    }
+
+    private static func distance(_ a: CGPoint, _ b: CGPoint) -> Double {
+        ((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)).squareRoot()
+    }
+}

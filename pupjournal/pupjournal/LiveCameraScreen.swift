@@ -58,6 +58,8 @@ struct CameraTrainingView: View {
     @State private var previewSize = CGSize.zero
     @State private var isShowingOffScreenWarning = false
     @State private var isSavingRecording = false
+    /// Shown instead of "Tap your dog" when a tap while choosing a dog missed every dog.
+    @State private var chooseDogHint: String?
     @Environment(\.modelContext) private var modelContext
 
     /// Warn once this share of the main dog's points is cropped off the picture (Edward's choice).
@@ -69,8 +71,7 @@ struct CameraTrainingView: View {
     /// True while at least half of the main dog's points land outside the visible picture.
     /// The camera still sees those points; they are only cropped from the screen.
     private var isMainDogMostlyOffScreen: Bool {
-        guard let mainDog = camera.dogs.max(by: { $0.joints.count < $1.joints.count }), previewSize != .zero
-        else { return false }
+        guard let mainDog = camera.mainDog, previewSize != .zero else { return false }
         let share = SkeletonOverlay.shareOffScreen(
             of: mainDog, videoSize: camera.frameSize, box: CGRect(origin: .zero, size: previewSize))
         return share >= Self.shareOffScreenForWarning
@@ -79,33 +80,21 @@ struct CameraTrainingView: View {
     var body: some View {
         VStack(spacing: 10) {
             CameraPreview(session: camera.session)
-                .overlay { SkeletonOverlay(dogs: camera.dogs, videoSize: camera.frameSize, pictureFillsBox: true) }
+                .overlay { skeletonLayer }
                 .overlay { RepCountedCheck(repCount: session.reps.count) }
                 .overlay(alignment: .top) {
                     AwaitedCommandBanner(session: session, dogName: dogName).padding(8)
                 }
                 .overlay(alignment: .center) {
-                    if let notice { BannerLabel(text: notice.text, systemImage: notice.systemImage) }
+                    if let notice, !camera.isChoosingDog {
+                        BannerLabel(text: notice.text, systemImage: notice.systemImage)
+                    }
                 }
                 .overlay(alignment: .bottom) {
-                    VStack(spacing: 2) {
-                        Text(cameraStatusText)
-                            .font(.caption.weight(camera.posture == nil ? .regular : .semibold))
-                        if let energy = camera.energy, !camera.dogs.isEmpty {
-                            Label("Energy: \(energy.label)", systemImage: energy.systemImage)
-                                .font(.caption.weight(.semibold))
-                                .contentTransition(.opacity)
-                                .animation(.default, value: energy)
-                        }
-                        if isShowingOffScreenWarning && !camera.dogs.isEmpty {
-                            Label("Dog not fully in the frame", systemImage: "exclamationmark.triangle.fill")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.orange)
-                        }
+                    VStack(alignment: .trailing, spacing: 8) {
+                        chooseDogButton
+                        cameraStatus
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(.ultraThinMaterial, in: .rect(cornerRadius: 12))
                     .padding(8)
                 }
                 // The picture fills all the space above the command table, edge to edge, so it
@@ -183,6 +172,102 @@ struct CameraTrainingView: View {
         }
     }
 
+    // MARK: - Following one dog
+
+    /// Every dog while none is chosen, otherwise only the chosen one, faded while it is
+    /// briefly missed. While choosing, a still picture covers the live one and a tap picks a dog.
+    @ViewBuilder private var skeletonLayer: some View {
+        if camera.isChoosingDog {
+            if let frozen = camera.frozenFrame {
+                GeometryReader { geometry in
+                    ZStack {
+                        // Scaled to fill and centered, like the live preview, so skeletons line up.
+                        Image(decorative: frozen.picture, scale: 1)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+                            .clipped()
+                        SkeletonOverlay(dogs: frozen.dogs, videoSize: frozen.size, pictureFillsBox: true)
+                        Color.clear
+                            .contentShape(.rect)
+                            .onTapGesture { location in
+                                chooseDog(at: location, in: geometry.size, frameSize: frozen.size)
+                            }
+                    }
+                }
+            }
+        } else {
+            switch camera.chosenDog {
+            case nil:
+                SkeletonOverlay(dogs: camera.dogs, videoSize: camera.frameSize, pictureFillsBox: true)
+            case .found(let pose):
+                SkeletonOverlay(dogs: [pose], videoSize: camera.frameSize, pictureFillsBox: true)
+            case .holding(let pose):
+                SkeletonOverlay(dogs: [pose], videoSize: camera.frameSize, pictureFillsBox: true).opacity(0.4)
+            case .lost:
+                EmptyView()
+            }
+        }
+    }
+
+    private var chooseDogButton: some View {
+        Group {
+            if camera.isChoosingDog {
+                Button("Cancel") {
+                    camera.cancelChoosingDog()
+                    chooseDogHint = nil
+                }
+            } else {
+                Button("My dog", systemImage: "pawprint") {
+                    chooseDogHint = nil
+                    camera.startChoosingDog()
+                }
+                .accessibilityLabel(camera.chosenDog == nil ? "Choose my dog" : "Choose a different dog")
+            }
+        }
+        .font(.caption.weight(.semibold))
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .controlSize(.small)
+        .background(.ultraThinMaterial, in: .capsule)
+    }
+
+    private func chooseDog(at location: CGPoint, in size: CGSize, frameSize: CGSize) {
+        let videoRect = SkeletonOverlay.fillRect(for: frameSize, in: CGRect(origin: .zero, size: size))
+        if camera.chooseDog(at: SkeletonOverlay.videoPoint(location, in: videoRect)) {
+            chooseDogHint = nil
+        } else {
+            chooseDogHint = camera.frozenFrame?.dogs.isEmpty ?? true
+                ? "No dog found in this picture. Tap Cancel and try again."
+                : "Tap on one of the skeletons."
+        }
+    }
+
+    /// The position, energy and framing of the dog being followed, under the picture.
+    private var cameraStatus: some View {
+        VStack(spacing: 2) {
+            Text(cameraStatusText)
+                .font(.caption.weight(camera.posture == nil || camera.isChoosingDog ? .regular : .semibold))
+            if let energy = camera.energy, camera.mainDog != nil, !camera.isChoosingDog {
+                Label("Energy: \(energy.label)", systemImage: energy.systemImage)
+                    .font(.caption.weight(.semibold))
+                    .contentTransition(.opacity)
+                    .animation(.default, value: energy)
+            }
+            if isShowingOffScreenWarning && camera.mainDog != nil && !camera.isChoosingDog {
+                Label("Dog not fully in the frame", systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.orange)
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 4)
+        .background(.ultraThinMaterial, in: .rect(cornerRadius: 12))
+        .frame(maxWidth: .infinity)
+    }
+
+    // MARK: - Recording
+
     /// Starts recording the session, once Photos access is allowed (recordings are kept there).
     private func startRecording() async {
         guard await RecordingLibrary.requestAccess() else {
@@ -227,6 +312,12 @@ struct CameraTrainingView: View {
     }
 
     private var cameraStatusText: String {
+        if camera.isChoosingDog {
+            if camera.frozenFrame == nil { return "Holding the picture…" }
+            return chooseDogHint ?? "Tap your dog on the picture."
+        }
+        if camera.cantTellWhichDog { return "Lost your dog. Tap My dog to choose it again." }
+        if case .lost = camera.chosenDog { return "Can't see your dog. Point the camera at it." }
         if camera.dogs.isEmpty { return "Point the camera at your dog" }
         if let tilt = camera.tiltDown, !CameraAngle.canReadPosture(tiltDown: tilt) {
             return "Phone tilted \(Int(tilt.rounded()))° down. Hold it level with your dog to see positions."

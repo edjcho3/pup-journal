@@ -142,10 +142,7 @@ struct ClipReviewView: View {
     private func chooseDog(at location: CGPoint, in size: CGSize) {
         guard let frameIndex else { return }
         let videoRect = AVMakeRect(aspectRatio: analysis.videoSize, insideRect: CGRect(origin: .zero, size: size))
-        // Convert the tap to Vision's coordinates: 0 to 1 across the picture, origin at the bottom left.
-        let tap = CGPoint(
-            x: (location.x - videoRect.minX) / videoRect.width,
-            y: 1 - (location.y - videoRect.minY) / videoRect.height)
+        let tap = SkeletonOverlay.videoPoint(location, in: videoRect)
         guard let dogIndex = DogTracker.dogIndex(nearestTo: tap, in: analysis.frames[frameIndex]) else {
             tapHint = analysis.frames[frameIndex].dogs.isEmpty
                 ? "No dog found at this moment. Cancel, move the video, and try again."
@@ -209,6 +206,12 @@ struct SkeletonOverlay: View {
     /// Vision puts (0, 0) at the bottom left; the screen puts it at the top left.
     static func screenPoint(_ point: CGPoint, in videoRect: CGRect) -> CGPoint {
         CGPoint(x: videoRect.minX + point.x * videoRect.width, y: videoRect.minY + (1 - point.y) * videoRect.height)
+    }
+
+    /// The point Vision would report for a spot on screen (0 to 1 across the picture, origin at
+    /// the bottom left): the reverse of `screenPoint`.
+    static func videoPoint(_ point: CGPoint, in videoRect: CGRect) -> CGPoint {
+        CGPoint(x: (point.x - videoRect.minX) / videoRect.width, y: 1 - (point.y - videoRect.minY) / videoRect.height)
     }
 
     /// The share (0...1) of the points found on `dog` that land outside `box`, when a picture of

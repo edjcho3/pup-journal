@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreVideo
 
 /// The average color of a dog's body, used to tell two dogs apart.
 nonisolated struct CoatColor: Equatable, Sendable {
@@ -23,8 +24,12 @@ nonisolated struct CoatColor: Equatable, Sendable {
 nonisolated struct FramePixels {
     let width: Int
     let height: Int
-    private let rgba: [UInt8]
+    private let bytesPerRow: Int
+    private let bytes: [UInt8]
+    /// Where red, green and blue sit within each 4-byte pixel.
+    private let channelOffsets: (red: Int, green: Int, blue: Int)
 
+    /// Reads a frame of a clip.
     init?(_ image: CGImage) {
         let width = image.width, height = image.height
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
@@ -41,7 +46,27 @@ nonisolated struct FramePixels {
         guard drawn else { return nil }
         self.width = width
         self.height = height
-        rgba = pixels
+        bytesPerRow = width * 4
+        bytes = pixels
+        channelOffsets = (0, 1, 2)
+    }
+
+    /// Reads a live camera frame, which arrives with blue first (BGRA).
+    init?(bgra buffer: CVPixelBuffer) {
+        guard CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA else { return nil }
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+        width = CVPixelBufferGetWidth(buffer)
+        height = CVPixelBufferGetHeight(buffer)
+        bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
+        let count = bytesPerRow * height
+        // Copied in one go: the camera reuses the buffer once it is unlocked.
+        bytes = [UInt8](unsafeUninitializedCapacity: count) { copy, initialized in
+            if let start = copy.baseAddress { UnsafeMutableRawPointer(start).copyMemory(from: base, byteCount: count) }
+            initialized = count
+        }
+        channelOffsets = (2, 1, 0)
     }
 
     /// The average color in a small square around each point (normalized, origin bottom left).
@@ -52,10 +77,10 @@ nonisolated struct FramePixels {
             let centerX = Int(point.x * Double(width)), centerY = Int((1 - point.y) * Double(height))
             for y in max(0, centerY - radius)..<min(height, centerY + radius) {
                 for x in max(0, centerX - radius)..<min(width, centerX + radius) {
-                    let offset = (y * width + x) * 4
-                    red += Int(rgba[offset])
-                    green += Int(rgba[offset + 1])
-                    blue += Int(rgba[offset + 2])
+                    let offset = y * bytesPerRow + x * 4
+                    red += Int(bytes[offset + channelOffsets.red])
+                    green += Int(bytes[offset + channelOffsets.green])
+                    blue += Int(bytes[offset + channelOffsets.blue])
                     count += 1
                 }
             }
