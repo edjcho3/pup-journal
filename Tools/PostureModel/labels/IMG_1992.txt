@@ -1,0 +1,5 @@
+# IMG_1992: Edward's labels from the slideshow, 2026-12-08 (one frame a second; each label
+# covers 0.2 s either side of its frames). Unclear frames are left out; "between" marks
+# Cosmo moving from one position to another (not trained on yet).
+position 0.0 3.2 sitting
+position 3.8 17.2 lyingDown

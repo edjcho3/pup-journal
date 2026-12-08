@@ -7,12 +7,14 @@
 //   1. Fair score: each clip is read by a model trained on all the *other* clips, as if it were
 //      a new video. Frames with no skeleton count as wrong.
 //   2. Clips after --check are only read, never trained on (Edward's recordings of hard cases).
+//   Training clips recorded in the app's Teach mode (--teach <folder of clip folders>) are trained
+//   and scored like videos: their skeletons and labels were saved on the phone.
 //   3. A model trained on every --train clip is saved to --model, and every labeled skeleton is
 //      saved to --scoreboard for the app's tests.
 //
 // Labels: "position <from-seconds> <to-seconds> <standing|sitting|lyingDown>" lines (others ignored).
 // Build (from the project folder):
-//   swiftc -O Tools/PostureTraining/main.swift pupjournal/pupjournal/{PostureFeatures,DogPose,DogPoseDetector,CoatColor}.swift -o build/PostureTraining
+//   swiftc -O Tools/PostureTraining/main.swift pupjournal/pupjournal/{PostureFeatures,DogPose,DogPoseDetector,CoatColor,TrainingClip}.swift -o build/PostureTraining
 // Run: Tools/PostureTraining/train.sh
 
 import AVFoundation
@@ -56,6 +58,7 @@ func readLabels(_ path: String) throws -> [(from: Double, to: Double, position: 
 
 var trainClips: [LabeledClip] = []
 var checkClips: [LabeledClip] = []
+var teachFolders: [URL] = []
 var modelFile: URL?
 var scoreboardFile: URL?
 do {
@@ -68,6 +71,7 @@ do {
         case "--check": addingToCheck = true
         case "--model" where !arguments.isEmpty: modelFile = URL(fileURLWithPath: arguments.removeFirst())
         case "--scoreboard" where !arguments.isEmpty: scoreboardFile = URL(fileURLWithPath: arguments.removeFirst())
+        case "--teach" where !arguments.isEmpty: teachFolders.append(URL(fileURLWithPath: arguments.removeFirst()))
         default:
             guard !arguments.isEmpty else { break }
             let clip = LabeledClip(video: URL(fileURLWithPath: first), ranges: try readLabels(arguments.removeFirst()))
@@ -127,6 +131,42 @@ for clip in trainClips + checkClips {
     print("   \(clip.name): \(frames.count) frames, skeleton in \(frames.count { $0.features != nil })")
 }
 
+/// The labeled moments of a Teach-mode clip, about as far apart as the video frames
+/// (`secondsBetweenFrames`), so a clip filmed at 30 frames a second doesn't count six times over.
+/// On his side counts as lying down (Edward, 2026-12-08). Tug crouch and hind legs aren't
+/// positions the reader knows yet, so they're left out.
+func teachFrames(of clip: TrainingClip, name: String) -> [LabeledFrame] {
+    var frames: [LabeledFrame] = []
+    var lastTime = -Double.infinity
+    for sample in clip.samples {
+        guard let taught = sample.position, sample.time - lastTime >= secondsBetweenFrames else { continue }
+        let position = taught == .lyingOnSide ? "lyingDown" : taught.rawValue
+        guard positions.contains(position) else { continue }
+        lastTime = sample.time
+        frames.append(LabeledFrame(
+            clip: name, time: sample.time, position: position, aspectRatio: sample.aspectRatio, pose: sample.dog))
+    }
+    return frames
+}
+
+/// Clip names to train on: the videos after --train, then each Teach-mode clip.
+var trainNames = trainClips.map(\.name)
+let decoder = JSONDecoder()
+decoder.dateDecodingStrategy = .iso8601
+for folder in teachFolders {
+    let clipFolders = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+    for clipFolder in clipFolders.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+        guard let data = try? Data(contentsOf: clipFolder.appendingPathComponent("clip.json")) else { continue }
+        let clip = try decoder.decode(TrainingClip.self, from: data)
+        let name = "teach-" + clip.id.uuidString.prefix(8)
+        let frames = teachFrames(of: clip, name: name)
+        guard !frames.isEmpty else { continue }
+        framesByClip[name] = frames
+        trainNames.append(name)
+        print("   \(name) (Teach, \(clip.summary)): \(frames.count) frames, skeleton in \(frames.count { $0.features != nil })")
+    }
+}
+
 // MARK: - Training and scoring
 
 func table(_ rows: [[Double]], labels: [String]? = nil) -> DataFrame {
@@ -173,17 +213,17 @@ func score(_ name: String, _ frames: [LabeledFrame], _ read: [String?]) -> Int {
 print("\n2. FAIR SCORE: each clip read by a model trained on the other clips")
 var totalRight = 0
 var totalFrames = 0
-for clip in trainClips {
-    let held = framesByClip[clip.name]!
-    let model = try train(on: trainClips.filter { $0.name != clip.name }.flatMap { framesByClip[$0.name]! })
-    totalRight += score(clip.name, held, try readings(of: held, by: model))
+for name in trainNames {
+    let held = framesByClip[name]!
+    let model = try train(on: trainNames.filter { $0 != name }.flatMap { framesByClip[$0]! })
+    totalRight += score(name, held, try readings(of: held, by: model))
     totalFrames += held.count
 }
 print(String(format: "\nRESULT: %d of %d frames right (%.1f in 10) on clips the model never saw. "
     + "The old hand-written rules: 3.1 in 10. Edward's target: 8 to 9 in 10.",
     totalRight, totalFrames, Double(totalRight) / Double(totalFrames) * 10))
 
-let allTraining = trainClips.flatMap { framesByClip[$0.name]! }
+let allTraining = trainNames.flatMap { framesByClip[$0]! }
 let finalModel = try train(on: allTraining)
 if !checkClips.isEmpty {
     print("\n3. CHECK CLIPS (never trained on), read by the model trained on every clip")
@@ -197,7 +237,7 @@ if let modelFile {
     try finalModel.write(to: modelFile, metadata: MLModelMetadata(
         author: "Pup Journal (Tools/PostureTraining)",
         shortDescription: "Cosmo's position (sitting, lyingDown, standing) from his skeleton, "
-            + "trained on \(allTraining.count) labeled frames from \(trainClips.count) of Edward's clips."))
+            + "trained on \(allTraining.count) labeled frames from \(trainNames.count) of Edward's clips."))
     print("\nSaved the model trained on every clip to \(modelFile.path)")
 }
 

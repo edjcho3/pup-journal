@@ -1,0 +1,66 @@
+# IMG_2004: Edward's labels from the slideshow, 2026-12-08 (one frame a second; each label
+# covers 0.2 s either side of its frames). Unclear frames are left out; "between" marks
+# Cosmo moving from one position to another (not trained on yet).
+# Much of the standing here is tug: front lowered and rear up, sometimes up on his
+# hind legs. Edward re-marked those seconds in a second slideshow: "playing" (tug crouch)
+# and "hindLegs" lines are kept apart and not trained on; only ordinary standing is.
+position 0.0 0.2 sitting
+position 1.8 2.2 sitting
+position 2.8 7.2 standing
+between 7.8 8.2
+position 8.8 11.2 sitting
+position 11.8 17.2 lyingDown
+between 17.8 18.2
+position 18.8 19.2 standing
+between 19.8 20.2
+position 20.8 41.2 lyingDown
+between 41.8 42.2
+position 42.8 55.2 standing
+between 55.8 56.2
+position 56.8 57.2 standing
+position 57.8 78.2 sitting
+between 78.8 79.2
+position 79.8 94.2 lyingDown
+between 94.8 95.2
+position 95.8 96.2 standing
+position 113.8 126.2 standing
+between 126.8 127.2
+position 127.8 134.2 sitting
+between 134.8 135.2
+position 135.8 136.2 standing
+position 136.8 156.2 lyingDown
+position 156.8 165.2 standing
+position 165.8 167.2 sitting
+hindLegs 167.8 169.2
+between 169.8 170.2
+playing 170.8 171.2
+hindLegs 171.8 172.2
+playing 172.8 173.2
+position 173.8 174.2 standing
+playing 174.8 178.2
+position 178.8 179.2 standing
+playing 179.8 191.2
+position 191.8 192.2 standing
+playing 192.8 199.2
+position 199.8 202.2 standing
+position 209.8 210.2 standing
+playing 211.8 213.2
+position 213.8 215.2 standing
+playing 215.8 216.2
+position 216.8 218.2 standing
+playing 218.8 219.2
+between 219.8 221.2
+position 223.8 226.2 lyingDown
+playing 226.8 231.2
+position 231.8 232.2 standing
+playing 232.8 235.2
+position 235.8 236.2 standing
+playing 244.8 250.2
+position 250.8 251.2 standing
+playing 251.8 252.2
+position 252.8 253.2 standing
+playing 253.8 255.2
+position 255.8 259.2 standing
+position 266.8 268.2 standing
+playing 268.8 273.2
+position 273.8 274.2 standing
