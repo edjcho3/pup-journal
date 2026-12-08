@@ -230,28 +230,6 @@ struct RemoveRepTests {
 }
 
 struct PostureTests {
-    // Measurements taken from IMG_2003, where Edward noted when Cosmo sat and lay down.
-    @Test func readsSittingFromAHighChestOverTuckedFrontLegs() {
-        let sitting = PostureMeasurements(backTilt: 63, rearHeight: 0.21, frontHeight: 1.03, frontReach: -0.04)
-        #expect(PostureReader.posture(from: sitting) == .sitting)
-    }
-
-    @Test func readsLyingFromALowChest() {
-        let lying = PostureMeasurements(backTilt: 9, rearHeight: 0.17, frontHeight: 0.33, frontReach: 0.25)
-        #expect(PostureReader.posture(from: lying) == .lyingDown)
-    }
-
-    @Test func readsLyingWithTheHeadUpFromFrontLegsStretchedForward() {
-        // At 0:50.5 Cosmo lay with his head raised; only the front legs give it away.
-        let headUp = PostureMeasurements(backTilt: 33, rearHeight: -0.02, frontHeight: 0.64, frontReach: 0.32)
-        #expect(PostureReader.posture(from: headUp) == .lyingDown)
-    }
-
-    @Test func readsStandingFromRaisedHips() {
-        let standing = PostureMeasurements(backTilt: -8, rearHeight: 0.93, frontHeight: 0.77, frontReach: -0.1)
-        #expect(PostureReader.posture(from: standing) == .standing)
-    }
-
     @Test func aPostureMustHoldBeforeItIsReported() {
         var smoother = PostureSmoother(window: 5, needed: 3)
         smoother.add(.standing)
@@ -357,11 +335,13 @@ struct CameraAngleTests {
         #expect(abs(CameraAngle.tiltDownDegrees(gravityZ: -1) - 90) < 0.001)
     }
 
-    @Test func positionsAreReadOnlyNearLevel() {
+    @Test func positionsAreReadUnlessTheCameraPointsStraightDown() {
         // Propped on the floor like IMG_2003: roughly level.
         #expect(CameraAngle.canReadPosture(tiltDown: 10))
-        // Held up and looking down at the dog, like the handheld clips.
-        #expect(!CameraAngle.canReadPosture(tiltDown: 55))
+        // Held up and looking down at the dog, like the handheld clips the model learned from.
+        #expect(CameraAngle.canReadPosture(tiltDown: 55))
+        // Phone flat over the dog, looking at its back.
+        #expect(!CameraAngle.canReadPosture(tiltDown: 80))
     }
 }
 

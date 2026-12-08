@@ -1,5 +1,7 @@
 import CoreGraphics
+import CoreML
 import Foundation
+import Synchronization
 
 /// The body position the app can recognize from a dog's skeleton.
 nonisolated enum DogPosture: String, CaseIterable, Sendable {
@@ -23,71 +25,30 @@ nonisolated enum DogPosture: String, CaseIterable, Sendable {
     }
 }
 
-/// Measurements of one pose that tell standing, sitting and lying down apart. Heights and
-/// lengths are in the same units across and up the picture, so a tall portrait video doesn't
-/// stretch them.
-nonisolated struct PostureMeasurements: Equatable, Sendable {
-    /// How steeply the back rises from the base of the tail to the neck, in degrees.
-    /// Sitting dogs hold their back steep; standing and lying dogs keep it nearly level.
-    let backTilt: Double
-    /// Height of the base of the tail above the back paws, divided by the back's length.
-    let rearHeight: Double
-    /// Height of the neck above the front paws, divided by the back's length.
-    let frontHeight: Double
-    /// How far the front paws reach out ahead of the neck, divided by the back's length.
-    /// Lying dogs stretch their front legs forward; sitting dogs keep them under the chest.
-    let frontReach: Double
-}
-
+/// Reads a dog's position from its skeleton with the model Tools/PostureTraining trained on
+/// Edward's labeled clips (2026-12-08). It replaced hand-written rules (neck height, back tilt,
+/// how far the front paws reach), which were tuned on one side-on clip and got 3.1 frames in 10
+/// right across his clips; the model gets 6.6 in 10 on clips it never trained on.
 nonisolated enum PostureReader {
-    /// Measures a pose, or returns nil when the parts needed aren't visible (for example when
-    /// the dog faces the camera and its back can't be seen).
+    /// Loaded once. The lock lets the live camera and video review share it safely.
+    private static let model = Mutex<MLModel?>(loadModel())
+
+    private static func loadModel() -> MLModel? {
+        guard let url = Bundle.main.url(forResource: "CosmoPosture", withExtension: "mlmodelc") else { return nil }
+        return try? MLModel(contentsOf: url)
+    }
+
+    /// The position, or nil when too little of the skeleton was found to tell.
     /// `aspectRatio` is the video's height divided by its width.
-    static func measurements(of pose: DogPose, aspectRatio: Double) -> PostureMeasurements? {
-        func point(_ joint: DogJoint) -> CGPoint? {
-            pose.joints[joint].map { CGPoint(x: $0.x, y: $0.y * aspectRatio) }
-        }
-        func middle(_ joints: [DogJoint]) -> CGPoint? {
-            let points = joints.compactMap(point)
-            guard !points.isEmpty else { return nil }
-            return CGPoint(
-                x: points.map(\.x).reduce(0, +) / Double(points.count), y: points.map(\.y).reduce(0, +) / Double(points.count))
-        }
-        // A fluffy dog's tail base is often hidden; the hips (tops of the back legs) sit at
-        // nearly the same spot.
-        guard let neck = point(.neck), let tail = point(.tailTop) ?? middle([.leftBackElbow, .rightBackElbow]) else {
-            return nil
-        }
-        let backLength = hypot(neck.x - tail.x, neck.y - tail.y)
-        guard backLength > 0.02 else { return nil }
-        let backPaws = [DogJoint.leftBackPaw, .rightBackPaw, .leftBackKnee, .rightBackKnee].compactMap(point)
-        let frontPaws = [DogJoint.leftFrontPaw, .rightFrontPaw, .leftFrontKnee, .rightFrontKnee].compactMap(point)
-        guard let lowestBack = backPaws.map(\.y).min(), let lowestFront = frontPaws.min(by: { $0.y < $1.y }) else {
-            return nil
-        }
-        // "Ahead" is the direction from the tail to the neck.
-        let facing: Double = neck.x >= tail.x ? 1 : -1
-        return PostureMeasurements(
-            backTilt: atan2(neck.y - tail.y, abs(neck.x - tail.x)) * 180 / .pi,
-            rearHeight: (tail.y - lowestBack) / backLength,
-            frontHeight: (neck.y - lowestFront.y) / backLength,
-            frontReach: (lowestFront.x - neck.x) * facing / backLength)
-    }
-}
-
-nonisolated extension PostureReader {
-    /// Reads the posture from measurements, using limits tuned on Edward's side-view clip
-    /// IMG_2003 against his own timeline of when Cosmo sat and lay down.
-    static func posture(from measured: PostureMeasurements) -> DogPosture {
-        if measured.rearHeight >= 0.45 { return .standing }  // hips well above the paws
-        if measured.frontHeight >= 0.75 { return .sitting }  // chest held high on straight front legs
-        if measured.frontHeight < 0.6 { return .lyingDown }  // chest near the ground
-        // In between: a dog lying with its head up stretches its front legs forward.
-        return measured.frontReach >= 0.25 ? .lyingDown : .sitting
-    }
-
     static func posture(of pose: DogPose, aspectRatio: Double) -> DogPosture? {
-        measurements(of: pose, aspectRatio: aspectRatio).map(posture(from:))
+        guard let values = PostureFeatures.values(of: pose, aspectRatio: aspectRatio),
+            let input = try? MLDictionaryFeatureProvider(
+                dictionary: Dictionary(uniqueKeysWithValues: zip(PostureFeatures.names, values.map { NSNumber(value: $0) })))
+        else { return nil }
+        let label = model.withLock { model in
+            (try? model?.prediction(from: input))?.featureValue(for: "position")?.stringValue
+        }
+        return label.flatMap(DogPosture.init(rawValue:))
     }
 }
 
@@ -137,9 +98,10 @@ nonisolated extension ClipAnalysis {
 
 /// How the live camera is angled at the dog, from the phone's motion sensors.
 nonisolated enum CameraAngle {
-    /// Positions are only read when the camera looks at the dog from about its own level:
-    /// looking down from above hides the dog's back and legs (Edward's handheld clips).
-    static let maximumTiltForPosture = 35.0
+    /// Positions aren't read when the camera points almost straight down at the dog, which
+    /// hides its legs. Raised from 35 on 2026-12-08: the position model learned from Edward's
+    /// handheld clips filmed from standing height, so looking down at the dog is fine.
+    static let maximumTiltForPosture = 70.0
 
     /// How far the back camera points below level, in degrees: 0 when the phone stands
     /// upright, 90 when it lies flat looking at the floor. `gravityZ` is the part of gravity

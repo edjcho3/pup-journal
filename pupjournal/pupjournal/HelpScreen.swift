@@ -23,7 +23,7 @@ struct HelpTopic: Identifiable {
                 "When your dog does it, tap + next to that command. Tapped by mistake? Tap −.",
                 "Tap Record to film the session. Tap Stop to save it to your Photos and the day's journal.",
             ],
-            tip: "The line under the picture shows Standing, Sitting or Lying down, and how lively your dog is: Calm, Active or Very active. The white outline marks the dog being read; the skeleton button at the top shows its joints instead. If the phone is tilted down, it asks you to hold it level. Other dogs around? Tap My dog, then tap yours on the still picture, so only that dog is read and counted. Use the list button at the top to set the words you say for each command."),
+            tip: "The line under the picture shows Standing, Sitting or Lying down, and how lively your dog is: Calm, Active or Very active. The white outline marks the dog being read; the skeleton button at the top shows its joints instead. If the phone points straight down at your dog, it asks you to hold it more level. Other dogs around? Tap My dog, then tap yours on the still picture, so only that dog is read and counted. Use the list button at the top to set the words you say for each command."),
         HelpTopic(
             screen: .trainingSessions, title: "Training sessions", systemImage: "calendar",
             goal: "Your training journal: see which days you trained and what your dog did each day.",

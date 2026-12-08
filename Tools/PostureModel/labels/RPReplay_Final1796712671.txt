@@ -1,0 +1,4 @@
+# RPReplay_Final1796712671 (Edward's screen recording of the live camera, 2026-12-08). Cosmo
+# lies with his head up facing the phone, front legs stretched flat on the ground; the old
+# rules read it as Sitting. A check clip only: never trained on.
+position 54 57 lyingDown
