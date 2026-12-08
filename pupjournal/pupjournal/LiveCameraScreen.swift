@@ -63,6 +63,11 @@ struct CameraTrainingView: View {
     /// Off by default: an outline around the dog is calmer to look at. The skeleton is for
     /// checking how the app reads the dog.
     @AppStorage("showSkeleton") private var showSkeleton = false
+    /// Teach mode: record training clips with labels instead of counting reps.
+    @State private var isTeaching = false
+    @State private var isShowingTrainingClips = false
+    /// A training clip that just stopped, waiting for Save or Delete.
+    @State private var stoppedClip: StoppedTrainingClip?
     @Environment(\.modelContext) private var modelContext
 
     /// Warn once this share of the main dog's points is cropped off the picture (Edward's choice).
@@ -110,34 +115,31 @@ struct CameraTrainingView: View {
                 .clipShape(.rect(cornerRadius: 24))
                 .overlay {
                     // A red frame around the picture while recording.
-                    if camera.isRecording { RoundedRectangle(cornerRadius: 24).stroke(.red, lineWidth: 4) }
+                    if camera.isRecording || camera.trainingClip != nil {
+                        RoundedRectangle(cornerRadius: 24).stroke(.red, lineWidth: 4)
+                    }
                 }
-            CommandTable(commands: commands, session: session) { commandName in
-                if let rep = session.markRepFromTap(for: commandName) {
-                    RepRecord.save(rep, on: .now, source: .tapped, in: modelContext)
-                } else {
-                    showNotice("The camera already counted that \(commandName).")
+            if isTeaching {
+                TeachPanel(
+                    recorder: camera.trainingClip, activities: ["Walking", "Chewing"] + commands.map(\.name),
+                    isSaving: false
+                ) {
+                    if camera.trainingClip == nil { camera.startTrainingClip() } else { stopTrainingClip() }
+                } onShowClips: {
+                    isShowingTrainingClips = true
                 }
-            } onRemove: { commandName in
-                if let rep = session.removeLastRep(for: commandName) {
-                    RepRecord.delete(repID: rep.id, in: modelContext)
-                }
-            }
-            .frame(height: 220)
-            HStack(alignment: .top, spacing: 10) {
-                ListenButton(listener: listener) {
-                    Task { await startListening() }
-                } onStop: {
-                    listener.stop()
-                    session.cancelAwaited()
-                }
-                RecordButton(startedAt: camera.recordingStartedAt, isSaving: isSavingRecording) {
-                    Task { camera.isRecording ? await finishRecording() : await startRecording() }
-                }
+                .frame(height: 300)
+            } else {
+                trainingControls
             }
         }
         .padding()
         .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Toggle("Teach", systemImage: "graduationcap", isOn: $isTeaching)
+                    .toggleStyle(.button)
+                    .disabled(camera.isRecording)
+            }
             ToolbarItem(placement: .primaryAction) {
                 Toggle("Show skeleton", systemImage: "point.3.connected.trianglepath.dotted", isOn: $showSkeleton)
                     .toggleStyle(.button)
@@ -147,6 +149,26 @@ struct CameraTrainingView: View {
             }
         }
         .sheet(isPresented: $isEditingCommands) { CommandEditorScreen() }
+        .sheet(isPresented: $isShowingTrainingClips) { TrainingClipsScreen() }
+        .alert(
+            "Save training clip?",
+            isPresented: Binding(get: { stoppedClip != nil }, set: { if !$0 { stoppedClip = nil } }),
+            presenting: stoppedClip
+        ) { stopped in
+            Button("Save") { saveTrainingClip(stopped.clip) }
+            Button("Delete", role: .destructive) { stopped.recorder.discard() }
+        } message: { stopped in
+            Text("\(Duration.seconds(stopped.clip.duration).formatted(.time(pattern: .minuteSecond))) recorded. \(stopped.clip.summary).")
+        }
+        .onChange(of: isTeaching) { _, teaching in
+            if teaching {
+                // The command table is hidden while teaching, so nothing is counted.
+                listener.stop()
+                session.cancelAwaited()
+            } else if camera.trainingClip != nil {
+                stopTrainingClip()
+            }
+        }
         .onChange(of: isEditingCommands) { _, isEditing in
             // Restart listening after editing so new words are heard.
             if !isEditing && listener.isOn {
@@ -179,6 +201,54 @@ struct CameraTrainingView: View {
             listener.stop()
             // Leaving the camera ends the recording; save what was filmed.
             if camera.isRecording { Task { await finishRecording() } }
+            // There's no screen left to ask on, so a training clip being recorded is kept.
+            if let recorder = camera.stopTrainingClip() { saveTrainingClip(recorder.finish()) }
+        }
+    }
+
+    /// The command table with the Listen and Record buttons, shown when not teaching.
+    private var trainingControls: some View {
+        VStack(spacing: 10) {
+            CommandTable(commands: commands, session: session) { commandName in
+                if let rep = session.markRepFromTap(for: commandName) {
+                    RepRecord.save(rep, on: .now, source: .tapped, in: modelContext)
+                } else {
+                    showNotice("The camera already counted that \(commandName).")
+                }
+            } onRemove: { commandName in
+                if let rep = session.removeLastRep(for: commandName) {
+                    RepRecord.delete(repID: rep.id, in: modelContext)
+                }
+            }
+            .frame(height: 220)
+            HStack(alignment: .top, spacing: 10) {
+                ListenButton(listener: listener) {
+                    Task { await startListening() }
+                } onStop: {
+                    listener.stop()
+                    session.cancelAwaited()
+                }
+                RecordButton(startedAt: camera.recordingStartedAt, isSaving: isSavingRecording) {
+                    Task { camera.isRecording ? await finishRecording() : await startRecording() }
+                }
+            }
+        }
+    }
+
+    // MARK: - Training clips
+
+    /// Stops the training clip and asks whether to keep it.
+    private func stopTrainingClip() {
+        guard let recorder = camera.stopTrainingClip() else { return }
+        stoppedClip = StoppedTrainingClip(recorder: recorder, clip: recorder.finish())
+    }
+
+    private func saveTrainingClip(_ clip: TrainingClip) {
+        do {
+            try TrainingClipStore.save(clip)
+            showNotice("Training clip saved. Tap Clips to see or send it.")
+        } catch {
+            showNotice("Couldn't save the training clip (\(error.localizedDescription)).", systemImage: "exclamationmark.triangle")
         }
     }
 
@@ -387,11 +457,18 @@ struct CameraNotice: Equatable {
     let systemImage: String
 }
 
+/// A training clip that was just stopped, kept until Save or Delete is tapped.
+struct StoppedTrainingClip {
+    let recorder: TrainingClipRecorder
+    let clip: TrainingClip
+}
+
 /// Starts and stops recording the session; while recording it shows how long it has run.
 struct RecordButton: View {
     /// When recording started, or nil when not recording.
     let startedAt: Date?
     let isSaving: Bool
+    var title = "Record"
     let action: () -> Void
 
     var body: some View {
@@ -406,7 +483,7 @@ struct RecordButton: View {
                             .monospacedDigit()
                     }
                 } else {
-                    Label("Record", systemImage: "record.circle")
+                    Label(title, systemImage: "record.circle")
                 }
             }
             .frame(minWidth: 100, minHeight: 36)

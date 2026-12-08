@@ -10,7 +10,8 @@ nonisolated struct CameraFrameResult: Sendable {
     let dogs: Result<[DogPose], any Error>
     /// The upright size of the frame, used to line skeletons up with the preview.
     let frameSize: CGSize
-    /// The frame's picture, made only when one was asked for (to choose a dog on a still picture).
+    /// The frame's picture, made only when one was asked for (to choose a dog on a still picture,
+    /// or for a training clip).
     var picture: CGImage? = nil
 }
 
@@ -64,6 +65,9 @@ final class LiveCameraModel {
     private(set) var energy: EnergyLevel?
     private var energyMeter = EnergyMeter()
 
+    /// The training clip being recorded to teach the app, or nil.
+    private(set) var trainingClip: TrainingClipRecorder?
+
     /// When the session being recorded started, or nil when not recording.
     private(set) var recordingStartedAt: Date?
     var isRecording: Bool { recordingStartedAt != nil }
@@ -92,6 +96,19 @@ final class LiveCameraModel {
         guard isRecording else { return nil }
         recordingStartedAt = nil
         return await recorder.stop()
+    }
+
+    /// Starts recording a training clip.
+    func startTrainingClip() {
+        guard trainingClip == nil else { return }
+        trainingClip = TrainingClipRecorder()
+        frameProcessor?.requestPicture()
+    }
+
+    /// Stops recording the training clip and hands it over to be saved or thrown away.
+    func stopTrainingClip() -> TrainingClipRecorder? {
+        defer { trainingClip = nil }
+        return trainingClip
     }
 
     /// Starts the camera and keeps showing what it finds until the calling task is cancelled.
@@ -230,6 +247,10 @@ final class LiveCameraModel {
             posture = postureSmoother.add(
                 angleIsUsable ? mainDog.flatMap { PostureReader.posture(of: $0, aspectRatio: aspect) } : nil)
             energy = energyMeter.add(mainDog, videoSize: frameSize, at: Date.now.timeIntervalSinceReferenceDate)
+            if let trainingClip {
+                trainingClip.add(dog: mainDog, tiltDown: tiltDown, frameSize: frameSize, picture: result.picture)
+                if trainingClip.wantsPicture { frameProcessor?.requestPicture() }
+            }
         case .failure(let error):
             stop()
             state = .failed("Dog detection stopped working (\(error.localizedDescription)).")
