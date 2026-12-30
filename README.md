@@ -61,7 +61,7 @@ given, the app now has to see him in a different one first.
 
 The `Tools` folder has Mac command-line programs that run the app's own code on
 recorded videos, to train the model and measure each change before it reaches the
-phone. The app also has 107 automated tests.
+phone. The app also has 108 automated tests.
 
 ## How it was built
 

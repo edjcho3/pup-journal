@@ -97,18 +97,28 @@ nonisolated struct TeachingLabels: Codable, Equatable, Sendable {
     }
 
     /// How many seconds each label was on over a clip of `duration` seconds, longest first,
-    /// such as [("Sitting", 42), ("Chewing", 25)]. Unclear time isn't listed.
+    /// such as [("Sitting", 42), ("Chewing", 25)]. Labels on for equally long keep the order
+    /// they first came on, position before activities. Unclear time isn't listed.
     func secondsPerLabel(duration: Double) -> [(label: String, seconds: Double)] {
         // Every moment a label can change, then the label held until the next one.
         let changes = ([0] + taps.map(\.time).filter { $0 < duration }).sorted()
-        var seconds: [String: Double] = [:]
+        var seconds: [(label: String, seconds: Double)] = []
+        func add(_ time: Double, to label: String) {
+            if let index = seconds.firstIndex(where: { $0.label == label }) {
+                seconds[index].seconds += time
+            } else {
+                seconds.append((label, time))
+            }
+        }
         for (index, start) in changes.enumerated() {
             let end = index + 1 < changes.count ? changes[index + 1] : duration
             guard end > start else { continue }
-            if let position = position(at: start) { seconds[position.label, default: 0] += end - start }
-            for activity in activities(at: start) { seconds[activity, default: 0] += end - start }
+            if let position = position(at: start) { add(end - start, to: position.label) }
+            for activity in activities(at: start).sorted() { add(end - start, to: activity) }
         }
-        return seconds.map { ($0.key, $0.value) }.sorted { $0.seconds > $1.seconds }
+        return seconds.enumerated()
+            .sorted { ($1.element.seconds, $0.offset) < ($0.element.seconds, $1.offset) }
+            .map(\.element)
     }
 
     /// "Sitting 42 s · Chewing 25 s", or "Nothing labeled".

@@ -76,6 +76,18 @@ struct TeachingLabelsTests {
         #expect(labels.summary(duration: 40) == "Sitting 30 s · Chewing 30 s · On side 8 s")
         #expect(TeachingLabels().summary(duration: 10) == "Nothing labeled")
     }
+
+    @Test func labelsOnForEquallyLongStayInTheOrderTheyCameOn() {
+        var labels = TeachingLabels()
+        labels.tapPosition(.standing, at: 0)
+        labels.toggleActivity("Walking", at: 0)
+        labels.toggleActivity("Chewing", at: 0)
+        labels.tapPosition(.sitting, at: 10)
+        labels.toggleActivity("Walking", at: 10)
+        labels.toggleActivity("Chewing", at: 10)
+        labels.toggleActivity("Sit", at: 10)
+        #expect(labels.summary(duration: 20) == "Standing 10 s · Chewing 10 s · Walking 10 s · Sitting 10 s · Sit 10 s")
+    }
 }
 
 struct TrainingClipStoreTests {
